@@ -6,9 +6,23 @@ CircleDrop is a lightweight local file sharing app for Windows, Android phone, a
 
 It is LocalSend v2 compatible, so CircleDrop can also exchange files with LocalSend devices on your local network.
 
-![Phone](screenshots/phone-home.jpg)
-![Windows](screenshots/windows-main.png)
-![TV](screenshots/tv-ready.png)
+<table align="center">
+  <tr>
+    <td align="center">
+      <img src="screenshots/phone-home.jpg" alt="CircleDrop on Android phone" width="260"><br>
+      <sub>Android phone</sub>
+    </td>
+    <td align="center">
+      <img src="screenshots/windows-main.png" alt="CircleDrop on Windows" width="300"><br>
+      <sub>Windows</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="screenshots/tv-ready.png" alt="CircleDrop on Android TV" width="760"><br>
+  <sub>Android TV</sub>
+</p>
 
 ## Why CircleDrop
 
@@ -18,6 +32,7 @@ It is LocalSend v2 compatible, so CircleDrop can also exchange files with LocalS
 - PIN fallback for one-time or LocalSend transfers
 - Clipboard send between phone and Windows, only when you tap or click
 - Drag and drop on Windows, Explorer right-click Send with CircleDrop
+- Windows app lives quietly in the system tray, ready to receive without keeping a window open, using only a few MB of RAM
 - TV interface built for D-pad remote control
 - Minimal UI, no clutter: devices, send, receive, History, Settings
 - Persistent local History, capped and stored only on each device
@@ -27,10 +42,11 @@ It is LocalSend v2 compatible, so CircleDrop can also exchange files with LocalS
 
 Download the latest release from GitHub Releases:
 
-- Windows installer: CircleDrop-Setup-1.0.0.exe
-- Windows portable: CircleDrop.exe
-- Android phone: CircleDrop-Phone-1.0.0.apk
-- Android TV: CircleDrop-TV-1.0.0.apk
+- [Download for Windows, installer](https://github.com/harinxrn/CircleDrop/releases/latest/download/CircleDrop-Setup-1.0.0.exe)
+- [Download for Windows, portable](https://github.com/harinxrn/CircleDrop/releases/latest/download/CircleDrop.exe)
+- [Download for Android phone](https://github.com/harinxrn/CircleDrop/releases/latest/download/CircleDrop-Phone-1.0.0.apk)
+- [Download for Android TV](https://github.com/harinxrn/CircleDrop/releases/latest/download/CircleDrop-TV-1.0.0.apk)
+- [SHA-256 checksums](https://github.com/harinxrn/CircleDrop/releases/latest/download/SHA256SUMS.txt)
 
 Verify SHA-256 checksums from the release notes before installing.
 
