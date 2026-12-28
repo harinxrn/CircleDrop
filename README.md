@@ -6,37 +6,9 @@ CircleDrop is a lightweight local file sharing app for Windows, Android phone, a
 
 It is LocalSend v2 compatible, so CircleDrop can also exchange files with LocalSend devices on your local network.
 
-<table align="center">
-  <tr>
-    <td align="center">
-      <img src="screenshots/phone-home.jpg" alt="CircleDrop on Android phone" width="260"><br>
-      <sub>Android phone</sub>
-    </td>
-    <td align="center">
-      <img src="screenshots/windows-main.png" alt="CircleDrop on Windows" width="300"><br>
-      <sub>Windows</sub>
-    </td>
-  </tr>
-</table>
-
 <p align="center">
-  <img src="screenshots/tv-ready.png" alt="CircleDrop on Android TV" width="760"><br>
-  <sub>Android TV</sub>
+  <img src="screenshots/hero.png" alt="CircleDrop on Android phone, Windows, and Android TV" width="920">
 </p>
-
-## Why CircleDrop
-
-- Phone, TV, and Windows in one circle
-- Pair your own devices once with two-way accept and a compare code
-- Trusted devices can send without repeated PIN entry
-- PIN fallback for one-time or LocalSend transfers
-- Clipboard send between phone and Windows, only when you tap or click
-- Drag and drop on Windows, Explorer right-click Send with CircleDrop
-- Windows app lives quietly in the system tray, ready to receive without keeping a window open, using only a few MB of RAM
-- TV interface built for D-pad remote control
-- Minimal UI, no clutter: devices, send, receive, History, Settings
-- Persistent local History, capped and stored only on each device
-- Small release builds: phone APK about 1.5 MB, TV APK about 2.4 MB, Windows portable exe about 1.7 MB
 
 ## Downloads
 
@@ -53,6 +25,30 @@ Verify SHA-256 checksums from the release notes before installing.
 Windows builds are not code signed in v1. Windows SmartScreen may show Unknown publisher. Click More info, then Run anyway only if you downloaded from the official GitHub release and checksum matches.
 
 Android APKs are signed with the CircleDrop release key. Install the phone APK on phone and TV APK on TV. They share the same application ID with different version codes.
+
+## Install
+
+Windows: run CircleDrop-Setup-1.0.0.exe, or use CircleDrop.exe portable. CircleDrop lives in the system tray after launch.
+
+Android phone: install CircleDrop-Phone-1.0.0.apk and allow install from your browser or file manager if Android asks.
+
+Android TV: install CircleDrop-TV-1.0.0.apk using a Downloader app, USB drive, or send the APK to the TV from your phone, then open it with a TV file manager. Allow install from that app if Android TV asks.
+
+Keep all devices on the same Wi-Fi for discovery and transfers.
+
+## Why CircleDrop
+
+- Phone, TV, and Windows in one circle
+- Pair your own devices once with two-way accept and a compare code
+- Trusted devices can send without repeated PIN entry
+- PIN fallback for one-time or LocalSend transfers
+- Clipboard send between phone and Windows, only when you tap or click
+- Drag and drop on Windows, Explorer right-click Send with CircleDrop
+- Windows app lives quietly in the system tray, ready to receive without keeping a window open, using only a few MB of RAM
+- TV interface built for D-pad remote control
+- Minimal UI, no clutter: devices, send, receive, History, Settings
+- Persistent local History, capped and stored only on each device
+- Small release builds: phone APK about 1.5 MB, TV APK about 2.4 MB, Windows portable exe about 1.7 MB
 
 ## How pairing works
 
