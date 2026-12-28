@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Single CircleDrop ring centered cleanly inside the 66dp adaptive safe zone (outer dia ~48.5dp) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,32A22,22 0 1,1 53.99,32Z"
+        android:strokeColor="#F4F5F5"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.4" />
+    <!-- Downward drop arrow shaft -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,43.5L54,62.5"
+        android:strokeColor="#F4F5F5"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.4" />
+    <!-- Downward drop arrow chevron -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M45.5,54.5L54,63L62.5,54.5"
+        android:strokeColor="#F4F5F5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.4" />
+</vector>

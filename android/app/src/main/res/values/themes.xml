@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.DropIT" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#08090A</item>
+        <item name="android:statusBarColor">#08090A</item>
+        <item name="android:navigationBarColor">#08090A</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
