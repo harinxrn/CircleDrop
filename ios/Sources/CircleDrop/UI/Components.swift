@@ -178,6 +178,21 @@ public struct DeviceRow: View {
     }
 }
 
+public struct CDPressStyle: ButtonStyle {
+    public var pressedScale: CGFloat = 0.97
+
+    public init(pressedScale: CGFloat = 0.97) {
+        self.pressedScale = pressedScale
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
 public struct PrimaryPillButton: View {
     public let title: String
     public var enabled: Bool = true
@@ -210,7 +225,7 @@ public struct PrimaryPillButton: View {
                         )
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CDPressStyle())
         .disabled(!enabled)
     }
 }
@@ -248,7 +263,7 @@ public struct SecondaryPillButton: View {
                         )
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CDPressStyle())
         .disabled(!enabled)
     }
 }
@@ -263,7 +278,7 @@ public struct CircleDropToggle: View {
 
     public var body: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.16)) {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
                 isOn.toggle()
             }
         } label: {
@@ -284,6 +299,7 @@ public struct CircleDropToggle: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: isOn)
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(isOn ? "On" : "Off")
     }
@@ -291,6 +307,7 @@ public struct CircleDropToggle: View {
 
 public struct FloatingTabBar: View {
     @Binding public var activeTab: AppTab
+    @Namespace private var tabNamespace
 
     public init(activeTab: Binding<AppTab>) {
         self._activeTab = activeTab
@@ -301,23 +318,27 @@ public struct FloatingTabBar: View {
             ForEach(AppTab.allCases, id: \.self) { tab in
                 let isActive = tab == activeTab
                 Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
                         activeTab = tab
                     }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: iconName(for: tab))
                             .font(.system(size: 16, weight: isActive ? .medium : .regular))
+                            .scaleEffect(isActive ? 1.0 : 0.92)
                         Text(tab.rawValue)
                             .font(.system(size: 13, weight: isActive ? .medium : .regular))
                             .lineLimit(1)
                     }
                     .foregroundStyle(isActive ? CDColor.textPrimary : CDColor.textTertiary)
                     .frame(maxWidth: .infinity, minHeight: 50)
-                    .background(
-                        Capsule()
-                            .fill(isActive ? CDColor.surface3 : Color.clear)
-                    )
+                    .background {
+                        if isActive {
+                            Capsule()
+                                .fill(CDColor.surface3)
+                                .matchedGeometryEffect(id: "activeTabPill", in: tabNamespace)
+                        }
+                    }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -332,7 +353,9 @@ public struct FloatingTabBar: View {
                 .overlay(Capsule().stroke(CDColor.border, lineWidth: 1))
         )
         .padding(.horizontal, 16)
+        .padding(.top, 6)
         .padding(.bottom, 10)
+        .sensoryFeedback(.selection, trigger: activeTab)
     }
 
     private func iconName(for tab: AppTab) -> String {

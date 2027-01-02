@@ -28,6 +28,8 @@ public struct TransferFocusView: View {
                     .font(CDType.percentage)
                     .tracking(-1.68)
                     .foregroundStyle(CDColor.textPrimary)
+                    .contentTransition(.numericText())
+                    .animation(.spring(response: 0.35, dampingFraction: 0.85), value: tx.overallPercent)
                     .padding(.top, 28)
 
                 // Thin 3pt emerald progress bar
@@ -39,6 +41,7 @@ public struct TransferFocusView: View {
                         Capsule()
                             .fill(CDColor.online)
                             .frame(width: max(0, geo.size.width * CGFloat(tx.overallPercent) / 100.0), height: 3)
+                            .animation(.spring(response: 0.35, dampingFraction: 0.88), value: tx.overallPercent)
                     }
                 }
                 .frame(height: 3)

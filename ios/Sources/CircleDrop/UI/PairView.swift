@@ -201,6 +201,8 @@ public struct PairCompareView: View {
                             .font(.system(size: 13))
                         Text("\(controller.pairRemainingSeconds)s")
                             .font(CDType.secondary)
+                            .contentTransition(.numericText(countsDown: true))
+                            .animation(.easeInOut(duration: 0.2), value: controller.pairRemainingSeconds)
                     }
                     .foregroundStyle(CDColor.textSecondary)
                     .padding(.vertical, 18)

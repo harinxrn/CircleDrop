@@ -27,35 +27,61 @@ public struct RootContainerView: View {
         ZStack {
             CDColor.canvas.ignoresSafeArea()
 
-            switch controller.route {
-            case .tabs:
-                tabsScaffold
-            case .pairDiscovery:
-                PairDiscoveryView(controller: controller)
-            case .pairCompare:
-                PairCompareView(controller: controller)
-            case .pairPin:
-                PairPinView(controller: controller)
-            case .transfer:
-                TransferFocusView(controller: controller, onSendMore: { showingFilePicker = true })
+            Group {
+                switch controller.route {
+                case .tabs:
+                    tabsScaffold
+                        .transition(.opacity)
+                case .pairDiscovery:
+                    PairDiscoveryView(controller: controller)
+                        .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+                case .pairCompare:
+                    PairCompareView(controller: controller)
+                        .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+                case .pairPin:
+                    PairPinView(controller: controller)
+                        .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+                case .transfer:
+                    TransferFocusView(controller: controller, onSendMore: { showingFilePicker = true })
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: controller.route)
 
             if let device = controller.detailDevice {
                 DeviceDetailOverlay(
                     device: device,
-                    onDismiss: { controller.detailDevice = nil },
-                    onForget: { controller.forgetPairedDevice(device) }
+                    onDismiss: {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                            controller.detailDevice = nil
+                        }
+                    },
+                    onForget: {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                            controller.forgetPairedDevice(device)
+                        }
+                    }
                 )
-                .transition(.opacity)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(10)
             }
 
             if let incoming = controller.incomingPairRequest {
                 IncomingPairOverlay(
                     request: incoming,
-                    onAccept: { controller.acceptIncomingPair() },
-                    onReject: { controller.rejectIncomingPair() }
+                    onAccept: {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            controller.acceptIncomingPair()
+                        }
+                    },
+                    onReject: {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            controller.rejectIncomingPair()
+                        }
+                    }
                 )
-                .transition(.opacity)
+                .transition(.scale(scale: 0.94).combined(with: .opacity))
+                .zIndex(20)
             }
 
             if let notice = controller.noticeBanner {
@@ -74,12 +100,16 @@ public struct RootContainerView: View {
                                         .stroke(CDColor.strongBorder, lineWidth: 1)
                                 )
                         )
-                        .padding(.bottom, 92)
+                        .padding(.bottom, 96)
                 }
                 .allowsHitTesting(false)
-                .transition(.opacity)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(30)
             }
         }
+        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: controller.detailDevice?.id)
+        .animation(.spring(response: 0.3, dampingFraction: 0.82), value: controller.incomingPairRequest?.id)
+        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: controller.noticeBanner)
         .fileImporter(
             isPresented: $showingFilePicker,
             allowedContentTypes: [.item],
