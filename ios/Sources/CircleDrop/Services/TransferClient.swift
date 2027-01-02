@@ -67,6 +67,20 @@ public final class TransferClient: @unchecked Sendable {
         }
     }
 
+    /// Registers this iOS device directly via HTTPS `/api/localsend/v2/register` so peers discover us
+    /// even when iOS free-certificate sideloading strips the UDP multicast entitlement.
+    public func registerWithPeer(ip: String, port: UInt16, expectedFingerprint: String, alias: String) async {
+        let payload = RegisterRequest(alias: alias, fingerprint: identity.fingerprint)
+        guard let body = try? JSONEncoder().encode(payload) else { return }
+        let req = HttpRequest(
+            method: "POST",
+            path: CircleDropProtocol.pathRegister,
+            headers: ["Content-Type": "application/json"],
+            body: body
+        )
+        _ = try? await sendRequest(req, ip: ip, port: port, pinnedFingerprint: expectedFingerprint, timeout: 3.0)
+    }
+
     public func probePeerInfo(ip: String, port: UInt16) async throws -> DiscoveredPeer {
         let req = HttpRequest(method: "GET", path: CircleDropProtocol.pathInfo)
         let (resp, observedFP) = try await sendRequestCapturingFingerprint(req, ip: ip, port: port, timeout: 4.0)

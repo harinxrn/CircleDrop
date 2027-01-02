@@ -81,7 +81,9 @@ public struct RegisterRequest: Codable, Sendable, Equatable {
         fingerprint: String,
         port: UInt16 = CircleDropProtocol.defaultPort,
         deviceModel: String? = CircleDropProtocol.deviceModel,
-        deviceType: String? = CircleDropProtocol.deviceType
+        deviceType: String? = CircleDropProtocol.deviceType,
+        cdPair: UInt8? = nil,
+        cdClipboard: UInt8? = nil
     ) {
         self.alias = alias
         self.version = CircleDropProtocol.protocolVersion
@@ -91,8 +93,8 @@ public struct RegisterRequest: Codable, Sendable, Equatable {
         self.port = port
         self.protocol = CircleDropProtocol.protocolName
         self.download = CircleDropProtocol.downloadEnabled
-        self.cdPair = CircleDropProtocol.pairCapV1
-        self.cdClipboard = CircleDropProtocol.clipboardCapV1
+        self.cdPair = cdPair
+        self.cdClipboard = cdClipboard
     }
 }
 

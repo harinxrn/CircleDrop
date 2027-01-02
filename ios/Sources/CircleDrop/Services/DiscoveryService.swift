@@ -79,7 +79,9 @@ public final class DiscoveryService: @unchecked Sendable {
             alias: aliasProvider(),
             fingerprint: ownFingerprint,
             port: port,
-            announce: announceFlag
+            announce: announceFlag,
+            cdPair: nil,
+            cdClipboard: nil
         )
         guard let payload = try? JSONEncoder().encode(msg) else { return }
         group.send(content: payload) { _ in }

@@ -195,7 +195,16 @@ public final class CircleDropController {
                 for dev in devices {
                     let online = await client.probeOnline(ip: dev.lastIP, port: dev.port, expectedFingerprint: dev.fingerprint)
                     if online {
+                        let wasOffline = !self.onlineDeviceIds.contains(dev.id)
                         self.onlineDeviceIds.insert(dev.id)
+                        if wasOffline {
+                            await client.registerWithPeer(
+                                ip: dev.lastIP,
+                                port: dev.port,
+                                expectedFingerprint: dev.fingerprint,
+                                alias: self.deviceName
+                            )
+                        }
                     } else {
                         self.onlineDeviceIds.remove(dev.id)
                     }
@@ -348,6 +357,17 @@ public final class CircleDropController {
         awaitingRemoteAccept = false
         route = .tabs
         activeTab = .home
+        if let client {
+            let alias = deviceName
+            Task {
+                await client.registerWithPeer(
+                    ip: paired.lastIP,
+                    port: paired.port,
+                    expectedFingerprint: paired.fingerprint,
+                    alias: alias
+                )
+            }
+        }
     }
 
     public func acceptIncomingPair() {

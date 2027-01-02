@@ -52,9 +52,9 @@ public final class LocalSendServer: @unchecked Sendable {
             sec_protocol_options_set_local_identity(tlsOptions.securityProtocolOptions, secId)
         }
         sec_protocol_options_set_min_tls_protocol_version(tlsOptions.securityProtocolOptions, .TLSv12)
-        // Request client certificate so CircleDrop peers present their pinned mTLS identity;
-        // verify_block accepts self-signed certs and application layer enforces trust/blocklist.
-        sec_protocol_options_set_peer_authentication_required(tlsOptions.securityProtocolOptions, true)
+        // shortcut: NWProtocolTLS lacks a public optional-client-cert API; keep false so Windows/Android
+        // probes (/info, online check) and PIN transfers succeed without TLSV13_ALERT_CERTIFICATE_REQUIRED.
+        sec_protocol_options_set_peer_authentication_required(tlsOptions.securityProtocolOptions, false)
         sec_protocol_options_set_verify_block(tlsOptions.securityProtocolOptions, { _, _, completion in
             completion(true)
         }, queue)
@@ -134,7 +134,7 @@ public final class LocalSendServer: @unchecked Sendable {
         let snap = store.snapshot()
         switch (req.method, req.path) {
         case ("GET", CircleDropProtocol.pathInfo):
-            return .json(200, "OK", InfoResponse(alias: snap.deviceName, fingerprint: identity.fingerprint))
+            return .json(200, "OK", InfoResponse(alias: snap.deviceName, fingerprint: identity.fingerprint, cdPair: nil, cdClipboard: nil))
 
         case ("POST", CircleDropProtocol.pathRegister):
             if let reg = try? JSONDecoder().decode(RegisterRequest.self, from: req.body),
@@ -151,7 +151,7 @@ public final class LocalSendServer: @unchecked Sendable {
                 )
                 onPeerRegistered(peer)
             }
-            return .json(200, "OK", InfoResponse(alias: snap.deviceName, fingerprint: identity.fingerprint))
+            return .json(200, "OK", InfoResponse(alias: snap.deviceName, fingerprint: identity.fingerprint, cdPair: nil, cdClipboard: nil))
 
         case ("POST", CircleDropProtocol.pathPairStart):
             return pairing.handleStart(sourceIP: sourceIP, clientFingerprint: clientFingerprint, body: req.body)
