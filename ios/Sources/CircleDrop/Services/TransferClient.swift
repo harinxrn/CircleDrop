@@ -200,7 +200,7 @@ public final class TransferClient: @unchecked Sendable {
         to device: PairedDevice,
         senderAlias: String,
         onItemUpdate: @escaping @Sendable (String, FileTransferItemState, UInt64) -> Void
-    ) async throws {
+    ) async throws -> [String: FileTransferItemState] {
         var metaMap: [String: FileMetadataPayload] = [:]
         for item in items {
             metaMap[item.id] = FileMetadataPayload(
@@ -231,6 +231,7 @@ public final class TransferClient: @unchecked Sendable {
             throw mapStatusError(prepResp)
         }
 
+        var finalStates: [String: FileTransferItemState] = [:]
         for item in items {
             if Task.isCancelled {
                 let cancelReq = HttpRequest(method: "POST", path: CircleDropProtocol.pathCancel, query: ["sessionId": prepared.sessionId])
@@ -238,7 +239,9 @@ public final class TransferClient: @unchecked Sendable {
                 throw TransferClientError.cancelled
             }
             guard let token = prepared.files[item.id], let url = item.fileURL else {
-                onItemUpdate(item.id, .failed(message: "Skipped"), 0)
+                let st = FileTransferItemState.failed(message: "Skipped")
+                finalStates[item.id] = st
+                onItemUpdate(item.id, st, 0)
                 continue
             }
             onItemUpdate(item.id, .active(percent: 0), 0)
@@ -262,14 +265,26 @@ public final class TransferClient: @unchecked Sendable {
                     }
                 )
                 if upResp.status == 200 {
+                    finalStates[item.id] = .done
                     onItemUpdate(item.id, .done, fileSize)
                 } else {
-                    onItemUpdate(item.id, .failed(message: "Failed (\(upResp.status))"), 0)
+                    let st = FileTransferItemState.failed(message: "Failed (\(upResp.status))")
+                    finalStates[item.id] = st
+                    onItemUpdate(item.id, st, 0)
                 }
+            } catch TransferClientError.cancelled {
+                let cancelReq = HttpRequest(method: "POST", path: CircleDropProtocol.pathCancel, query: ["sessionId": prepared.sessionId])
+                _ = try? await sendRequest(cancelReq, ip: device.lastIP, port: device.port, pinnedFingerprint: device.fingerprint, timeout: 2)
+                throw TransferClientError.cancelled
+            } catch TransferClientError.fingerprintMismatch {
+                throw TransferClientError.fingerprintMismatch
             } catch {
-                onItemUpdate(item.id, .failed(message: "Failed"), 0)
+                let st = FileTransferItemState.failed(message: "Failed")
+                finalStates[item.id] = st
+                onItemUpdate(item.id, st, 0)
             }
         }
+        return finalStates
     }
 
     // MARK: - Low-level pinned TLS/mTLS HTTP exchange
@@ -452,118 +467,164 @@ public final class TransferClient: @unchecked Sendable {
         let params = NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
         let connection = NWConnection(host: NWEndpoint.Host(ip), port: nwPort, using: params)
 
-        let encSid = sessionId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sessionId
-        let encFid = fileId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? fileId
-        let encTok = token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? token
+        let encSid = HttpRequest.encodeQueryComponent(sessionId)
+        let encFid = HttpRequest.encodeQueryComponent(fileId)
+        let encTok = HttpRequest.encodeQueryComponent(token)
         let header = "POST \(CircleDropProtocol.pathUpload)?fileId=\(encFid)&sessionId=\(encSid)&token=\(encTok) HTTP/1.1\r\nHost: \(ip):\(port)\r\nContent-Type: application/octet-stream\r\nContent-Length: \(fileSize)\r\nConnection: close\r\n\r\n"
         let headerData = Data(header.utf8)
         let handle = try FileHandle(forReadingFrom: fileURL)
 
-        return try await withCheckedThrowingContinuation { continuation in
-            final class Once: @unchecked Sendable {
-                private let lock = NSLock()
-                private var done = false
-                func run(_ block: () -> Void) {
-                    lock.lock()
-                    defer { lock.unlock() }
-                    guard !done else { return }
-                    done = true
-                    block()
-                }
-            }
-            let once = Once()
+        final class CancelBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var cancelled = false
+            private var onCancel: (@Sendable () -> Void)?
 
-            final class Watchdog: @unchecked Sendable {
-                private let lock = NSLock()
-                private var workItem: DispatchWorkItem?
-                func arm(on queue: DispatchQueue, seconds: TimeInterval, onTimeout: @escaping @Sendable () -> Void) {
-                    lock.lock()
-                    workItem?.cancel()
-                    let item = DispatchWorkItem(block: onTimeout)
-                    workItem = item
-                    lock.unlock()
-                    queue.asyncAfter(deadline: .now() + seconds, execute: item)
-                }
-                func cancel() {
-                    lock.lock()
-                    workItem?.cancel()
-                    workItem = nil
-                    lock.unlock()
-                }
-            }
-            let watchdog = Watchdog()
-
-            @Sendable func finish(_ result: Result<HttpResponse, Error>) {
-                once.run {
-                    watchdog.cancel()
-                    try? handle.close()
-                    connection.cancel()
-                    continuation.resume(with: result)
-                }
+            var isCancelled: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return cancelled
             }
 
-            watchdog.arm(on: queue, seconds: 30) {
-                finish(.failure(TransferClientError.unreachable))
+            func setHandler(_ block: @escaping @Sendable () -> Void) {
+                lock.lock()
+                let already = cancelled
+                onCancel = block
+                lock.unlock()
+                if already { block() }
             }
 
-            @Sendable func readResponse(accumulated: Data) {
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
-                    var next = accumulated
-                    if let data { next.append(data) }
-                    if HttpResponse.isCompleteMessage(next) || isComplete || error != nil {
-                        if capture.mismatch {
-                            finish(.failure(TransferClientError.fingerprintMismatch))
-                        } else if let parsed = HttpResponse.parse(next) {
-                            finish(.success(parsed))
+            func cancel() {
+                lock.lock()
+                cancelled = true
+                let cb = onCancel
+                onCancel = nil
+                lock.unlock()
+                cb?()
+            }
+        }
+        let cancelBox = CancelBox()
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                final class Once: @unchecked Sendable {
+                    private let lock = NSLock()
+                    private var done = false
+                    func run(_ block: () -> Void) {
+                        lock.lock()
+                        defer { lock.unlock() }
+                        guard !done else { return }
+                        done = true
+                        block()
+                    }
+                }
+                let once = Once()
+
+                final class Watchdog: @unchecked Sendable {
+                    private let lock = NSLock()
+                    private var workItem: DispatchWorkItem?
+                    func arm(on queue: DispatchQueue, seconds: TimeInterval, onTimeout: @escaping @Sendable () -> Void) {
+                        lock.lock()
+                        workItem?.cancel()
+                        let item = DispatchWorkItem(block: onTimeout)
+                        workItem = item
+                        lock.unlock()
+                        queue.asyncAfter(deadline: .now() + seconds, execute: item)
+                    }
+                    func cancel() {
+                        lock.lock()
+                        workItem?.cancel()
+                        workItem = nil
+                        lock.unlock()
+                    }
+                }
+                let watchdog = Watchdog()
+
+                @Sendable func finish(_ result: Result<HttpResponse, Error>) {
+                    once.run {
+                        watchdog.cancel()
+                        try? handle.close()
+                        connection.cancel()
+                        continuation.resume(with: result)
+                    }
+                }
+
+                cancelBox.setHandler {
+                    finish(.failure(TransferClientError.cancelled))
+                }
+
+                watchdog.arm(on: queue, seconds: 30) {
+                    finish(.failure(TransferClientError.unreachable))
+                }
+
+                @Sendable func readResponse(accumulated: Data) {
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
+                        var next = accumulated
+                        if let data { next.append(data) }
+                        if HttpResponse.isCompleteMessage(next) || isComplete || error != nil {
+                            if capture.mismatch {
+                                finish(.failure(TransferClientError.fingerprintMismatch))
+                            } else if let parsed = HttpResponse.parse(next) {
+                                finish(.success(parsed))
+                            } else {
+                                finish(.failure(TransferClientError.unreachable))
+                            }
                         } else {
+                            readResponse(accumulated: next)
+                        }
+                    }
+                }
+
+                @Sendable func sendNextChunk(sentSoFar: UInt64) {
+                    if cancelBox.isCancelled {
+                        finish(.failure(TransferClientError.cancelled))
+                        return
+                    }
+                    let chunk = (try? handle.read(upToCount: 65536)) ?? Data()
+                    if chunk.isEmpty {
+                        watchdog.arm(on: queue, seconds: 30) {
                             finish(.failure(TransferClientError.unreachable))
                         }
-                    } else {
-                        readResponse(accumulated: next)
+                        readResponse(accumulated: Data())
+                        return
                     }
-                }
-            }
-
-            @Sendable func sendNextChunk(sentSoFar: UInt64) {
-                let chunk = (try? handle.read(upToCount: 65536)) ?? Data()
-                if chunk.isEmpty {
-                    watchdog.arm(on: queue, seconds: 30) {
-                        finish(.failure(TransferClientError.unreachable))
-                    }
-                    readResponse(accumulated: Data())
-                    return
-                }
-                let nextSent = sentSoFar + UInt64(chunk.count)
-                connection.send(content: chunk, completion: .contentProcessed { err in
-                    if err != nil {
-                        finish(.failure(TransferClientError.unreachable))
-                    } else {
-                        watchdog.arm(on: self.queue, seconds: 30) {
-                            finish(.failure(TransferClientError.unreachable))
-                        }
-                        onChunkSent(nextSent)
-                        sendNextChunk(sentSoFar: nextSent)
-                    }
-                })
-            }
-
-            connection.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    connection.send(content: headerData, completion: .contentProcessed { err in
-                        if err != nil {
+                    let nextSent = sentSoFar + UInt64(chunk.count)
+                    connection.send(content: chunk, completion: .contentProcessed { err in
+                        if cancelBox.isCancelled {
+                            finish(.failure(TransferClientError.cancelled))
+                        } else if err != nil {
                             finish(.failure(TransferClientError.unreachable))
                         } else {
-                            sendNextChunk(sentSoFar: 0)
+                            watchdog.arm(on: self.queue, seconds: 30) {
+                                finish(.failure(TransferClientError.unreachable))
+                            }
+                            onChunkSent(nextSent)
+                            sendNextChunk(sentSoFar: nextSent)
                         }
                     })
-                case .failed:
-                    finish(.failure(capture.mismatch ? TransferClientError.fingerprintMismatch : TransferClientError.unreachable))
-                default:
-                    break
                 }
+
+                connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        connection.send(content: headerData, completion: .contentProcessed { err in
+                            if cancelBox.isCancelled {
+                                finish(.failure(TransferClientError.cancelled))
+                            } else if err != nil {
+                                finish(.failure(TransferClientError.unreachable))
+                            } else {
+                                sendNextChunk(sentSoFar: 0)
+                            }
+                        })
+                    case .failed:
+                        finish(.failure(capture.mismatch ? TransferClientError.fingerprintMismatch : TransferClientError.unreachable))
+                    default:
+                        break
+                    }
+                }
+                connection.start(queue: queue)
             }
-            connection.start(queue: queue)
+        } onCancel: {
+            cancelBox.cancel()
         }
     }
 

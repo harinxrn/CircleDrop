@@ -440,13 +440,13 @@ public final class CircleDropController {
         transferTask = Task { [weak self] in
             guard let self else { return }
             do {
-                try await client.prepareAndUploadFiles(
+                let finalStates = try await client.prepareAndUploadFiles(
                     items: items,
                     to: target,
                     senderAlias: self.deviceName,
                     onItemUpdate: { [weak self] itemId, state, itemBytes in
                         Task { @MainActor in
-                            guard let self, var tx = self.activeTransfer else { return }
+                            guard let self, var tx = self.activeTransfer, case .sending = tx.phase else { return }
                             if let i = tx.items.firstIndex(where: { $0.id == itemId }) {
                                 tx.items[i].state = state
                             }
@@ -466,6 +466,12 @@ public final class CircleDropController {
                     }
                 )
                 if var tx = self.activeTransfer {
+                    // Apply authoritative final item states so we never race with queued progress Tasks.
+                    for i in tx.items.indices {
+                        if let st = finalStates[tx.items[i].id] {
+                            tx.items[i].state = st
+                        }
+                    }
                     let failedCount = tx.items.filter {
                         if case .failed = $0.state { return true }
                         return false
@@ -518,13 +524,34 @@ public final class CircleDropController {
         }
     }
 
+    public func retryFailedItems() {
+        guard let tx = activeTransfer else { return }
+        let failedURLs = tx.items.compactMap { item -> URL? in
+            if case .failed = item.state { return item.fileURL }
+            return nil
+        }
+        guard !failedURLs.isEmpty else { return }
+        sendFiles(failedURLs)
+    }
+
     public func retryFailedItem(_ item: FileTransferItem) {
         guard let url = item.fileURL else { return }
         sendFiles([url])
     }
 
+    public func dismissTransfer() {
+        if let tx = activeTransfer {
+            cleanupStagedTempFiles(tx.items.compactMap(\.fileURL))
+        }
+        activeTransfer = nil
+        route = .tabs
+    }
+
     public func cancelTransfer() {
         transferTask?.cancel()
+        if let tx = activeTransfer {
+            cleanupStagedTempFiles(tx.items.compactMap(\.fileURL))
+        }
         activeTransfer = nil
         route = .tabs
     }
@@ -579,6 +606,15 @@ public final class CircleDropController {
     public func updateDeviceName(_ name: String) {
         store.setDeviceName(name)
         syncFromStore()
+        discovery?.announce()
+        guard let client else { return }
+        let devices = pairedDevices
+        let alias = deviceName
+        Task {
+            for dev in devices where onlineDeviceIds.contains(dev.id) {
+                await client.registerWithPeer(ip: dev.lastIP, port: dev.port, expectedFingerprint: dev.fingerprint, alias: alias)
+            }
+        }
     }
 
     public func regeneratePin() {

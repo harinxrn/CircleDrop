@@ -17,9 +17,21 @@ public struct TransferFocusView: View {
                 if case .completed = tx.phase { return true }
                 return false
             }()
+            let isFailed: Bool = {
+                if case .failed = tx.phase { return true }
+                return false
+            }()
+            let hasFailedItems = tx.items.contains {
+                if case .failed = $0.state { return true }
+                return false
+            }
 
             VStack(alignment: .leading, spacing: 0) {
-                Text(isDone ? "Sent to \(tx.targetAlias)" : "Sending to \(tx.targetAlias)")
+                Text(
+                    isDone ? "Sent to \(tx.targetAlias)" :
+                    isFailed ? "Transfer failed" :
+                    "Sending to \(tx.targetAlias)"
+                )
                     .font(CDType.screenTitle)
                     .foregroundStyle(CDColor.textPrimary)
                     .padding(.top, 20)
@@ -32,14 +44,14 @@ public struct TransferFocusView: View {
                     .animation(.spring(response: 0.35, dampingFraction: 0.85), value: tx.overallPercent)
                     .padding(.top, 28)
 
-                // Thin 3pt emerald progress bar
+                // Thin 3pt emerald (or red on failure) progress bar
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule()
                             .fill(CDColor.border)
                             .frame(height: 3)
                         Capsule()
-                            .fill(CDColor.online)
+                            .fill(isFailed ? CDColor.destructive : CDColor.online)
                             .frame(width: max(0, geo.size.width * CGFloat(tx.overallPercent) / 100.0), height: 3)
                             .animation(.spring(response: 0.35, dampingFraction: 0.88), value: tx.overallPercent)
                     }
@@ -126,13 +138,26 @@ public struct TransferFocusView: View {
                 if isDone {
                     VStack(spacing: 12) {
                         PrimaryPillButton("Done") {
-                            controller.activeTransfer = nil
-                            controller.route = .tabs
+                            controller.dismissTransfer()
                         }
                         SecondaryPillButton("Send more") {
-                            controller.activeTransfer = nil
-                            controller.route = .tabs
+                            controller.dismissTransfer()
                             onSendMore()
+                        }
+                    }
+                } else if isFailed {
+                    VStack(spacing: 12) {
+                        if hasFailedItems {
+                            PrimaryPillButton("Retry failed") {
+                                controller.retryFailedItems()
+                            }
+                            SecondaryPillButton("Done") {
+                                controller.dismissTransfer()
+                            }
+                        } else {
+                            PrimaryPillButton("Done") {
+                                controller.dismissTransfer()
+                            }
                         }
                     }
                 } else {

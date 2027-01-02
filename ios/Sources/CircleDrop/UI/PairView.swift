@@ -241,7 +241,11 @@ public struct PairCompareView: View {
             Spacer()
 
             VStack(spacing: 12) {
-                if !controller.awaitingRemoteAccept {
+                if controller.pairError != nil, let target = controller.activePairTarget {
+                    PrimaryPillButton("Try again") {
+                        controller.beginPair(with: target)
+                    }
+                } else if !controller.awaitingRemoteAccept {
                     PrimaryPillButton("Accept", enabled: controller.activeOutgoingPair != nil) {
                         controller.acceptOutgoingPair()
                     }
