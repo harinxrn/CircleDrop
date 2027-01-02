@@ -91,6 +91,33 @@ public struct IconBadge: View {
     }
 }
 
+public struct OnlineStatusDot: View {
+    public let online: Bool
+    @State private var pulsing = false
+
+    public init(online: Bool) {
+        self.online = online
+    }
+
+    public var body: some View {
+        ZStack {
+            if online {
+                Circle()
+                    .fill(CDColor.online.opacity(pulsing ? 0.0 : 0.32))
+                    .frame(width: 7, height: 7)
+                    .scaleEffect(pulsing ? 2.1 : 1.0)
+                    .animation(.easeOut(duration: 2.0).repeatForever(autoreverses: false), value: pulsing)
+            }
+            Circle()
+                .fill(online ? CDColor.online : CDColor.offlineDot)
+                .frame(width: 7, height: 7)
+        }
+        .frame(width: 10, height: 10)
+        .onAppear { pulsing = online }
+        .onChange(of: online) { _, newValue in pulsing = newValue }
+    }
+}
+
 public struct DeviceRow: View {
     public let alias: String
     public let statusText: String
@@ -128,10 +155,8 @@ public struct DeviceRow: View {
                             .font(CDType.deviceName)
                             .foregroundStyle(CDColor.textPrimary)
                             .lineLimit(1)
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(online ? CDColor.online : CDColor.offlineDot)
-                                .frame(width: 7, height: 7)
+                        HStack(spacing: 5) {
+                            OnlineStatusDot(online: online)
                             Text(statusText)
                                 .font(CDType.secondary)
                                 .foregroundStyle(CDColor.textSecondary)
@@ -148,6 +173,7 @@ public struct DeviceRow: View {
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(CDColor.canvas)
                         }
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
                     }
                 }
                 .padding(.leading, 16)
@@ -155,7 +181,7 @@ public struct DeviceRow: View {
                 .frame(maxWidth: .infinity, minHeight: CDSpacing.deviceRowMinHeight, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CDPressStyle(pressedScale: 0.99))
 
             if let onDetails {
                 Button(action: onDetails) {
@@ -175,6 +201,7 @@ public struct DeviceRow: View {
             }
         }
         .background(selected ? CDColor.surface2 : Color.clear)
+        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: selected)
     }
 }
 
@@ -307,45 +334,59 @@ public struct CircleDropToggle: View {
 
 public struct FloatingTabBar: View {
     @Binding public var activeTab: AppTab
-    @Namespace private var tabNamespace
 
     public init(activeTab: Binding<AppTab>) {
         self._activeTab = activeTab
     }
 
+    private var activeIndex: Int {
+        AppTab.allCases.firstIndex(of: activeTab) ?? 0
+    }
+
     public var body: some View {
-        HStack(spacing: 4) {
-            ForEach(AppTab.allCases, id: \.self) { tab in
-                let isActive = tab == activeTab
-                Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-                        activeTab = tab
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: iconName(for: tab))
-                            .font(.system(size: 16, weight: isActive ? .medium : .regular))
-                            .scaleEffect(isActive ? 1.0 : 0.92)
-                        Text(tab.rawValue)
-                            .font(.system(size: 13, weight: isActive ? .medium : .regular))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(isActive ? CDColor.textPrimary : CDColor.textTertiary)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .background {
-                        if isActive {
-                            Capsule()
-                                .fill(CDColor.surface3)
-                                .matchedGeometryEffect(id: "activeTabPill", in: tabNamespace)
+        let tabs = AppTab.allCases
+        GeometryReader { geo in
+            let inset: CGFloat = 6
+            let spacing: CGFloat = 4
+            let innerWidth = max(0, geo.size.width - inset * 2)
+            let tabWidth = (innerWidth - spacing * CGFloat(tabs.count - 1)) / CGFloat(tabs.count)
+            let pillOffset = CGFloat(activeIndex) * (tabWidth + spacing)
+
+            ZStack(alignment: .leading) {
+                // Smooth geometry-driven sliding capsule (reliable inside safeAreaInset)
+                Capsule()
+                    .fill(CDColor.surface3)
+                    .frame(width: tabWidth, height: geo.size.height - inset * 2)
+                    .offset(x: pillOffset)
+                    .animation(.interactiveSpring(response: 0.34, dampingFraction: 0.76), value: activeIndex)
+
+                HStack(spacing: spacing) {
+                    ForEach(tabs, id: \.self) { tab in
+                        let isActive = tab == activeTab
+                        Button {
+                            activeTab = tab
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: iconName(for: tab))
+                                    .font(.system(size: 16, weight: isActive ? .medium : .regular))
+                                    .scaleEffect(isActive ? 1.04 : 0.92)
+                                    .symbolEffect(.bounce, value: isActive)
+                                Text(tab.rawValue)
+                                    .font(.system(size: 13, weight: isActive ? .medium : .regular))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(isActive ? CDColor.textPrimary : CDColor.textTertiary)
+                            .frame(width: tabWidth, height: geo.size.height - inset * 2)
+                            .contentShape(Capsule())
                         }
+                        .buttonStyle(.plain)
+                        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: isActive)
+                        .accessibilityAddTraits(isActive ? [.isSelected] : [])
                     }
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isActive ? [.isSelected] : [])
             }
+            .padding(inset)
         }
-        .padding(6)
         .frame(height: CDSpacing.tabBarHeight)
         .background(
             Capsule()
@@ -433,14 +474,19 @@ public struct PinBoxesView: View {
                             .fill(CDColor.surface1)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(active ? CDColor.textPrimary : CDColor.border, lineWidth: 1)
+                                    .stroke(active ? CDColor.textPrimary : CDColor.border, lineWidth: active ? 1.5 : 1)
                             )
-                        Text(ch)
-                            .font(CDType.monoPinDigit)
-                            .foregroundStyle(CDColor.textPrimary)
+                        if !ch.isEmpty {
+                            Text(ch)
+                                .font(CDType.monoPinDigit)
+                                .foregroundStyle(CDColor.textPrimary)
+                                .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 54)
+                    .scaleEffect(active ? 1.02 : 1.0)
+                    .animation(.spring(response: 0.24, dampingFraction: 0.78), value: pin)
                 }
             }
             .contentShape(Rectangle())

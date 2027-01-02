@@ -27,42 +27,55 @@ public struct RootContainerView: View {
         ZStack {
             CDColor.canvas.ignoresSafeArea()
 
-            Group {
-                switch controller.route {
-                case .tabs:
-                    tabsScaffold
-                        .transition(.opacity)
-                case .pairDiscovery:
-                    PairDiscoveryView(controller: controller)
-                        .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
-                case .pairCompare:
-                    PairCompareView(controller: controller)
-                        .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
-                case .pairPin:
-                    PairPinView(controller: controller)
-                        .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
-                case .transfer:
-                    TransferFocusView(controller: controller, onSendMore: { showingFilePicker = true })
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+            // Keep tabs mounted underneath pushed routes so transitions never blink or flash.
+            tabsScaffold
+                .zIndex(0)
+                .scaleEffect(controller.route == .tabs ? 1.0 : 0.96)
+                .opacity(controller.route == .tabs ? 1.0 : 0.35)
+                .allowsHitTesting(controller.route == .tabs)
+
+            if controller.route == .pairDiscovery {
+                PairDiscoveryView(controller: controller)
+                    .background(CDColor.canvas.ignoresSafeArea())
+                    .transition(.move(edge: .trailing))
+                    .zIndex(1)
             }
-            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: controller.route)
+
+            if controller.route == .pairCompare {
+                PairCompareView(controller: controller)
+                    .background(CDColor.canvas.ignoresSafeArea())
+                    .transition(.move(edge: .trailing))
+                    .zIndex(2)
+            }
+
+            if controller.route == .pairPin {
+                PairPinView(controller: controller)
+                    .background(CDColor.canvas.ignoresSafeArea())
+                    .transition(.move(edge: .trailing))
+                    .zIndex(3)
+            }
+
+            if controller.route == .transfer {
+                TransferFocusView(controller: controller, onSendMore: { showingFilePicker = true })
+                    .background(CDColor.canvas.ignoresSafeArea())
+                    .transition(.move(edge: .bottom))
+                    .zIndex(4)
+            }
 
             if let device = controller.detailDevice {
                 DeviceDetailOverlay(
                     device: device,
                     onDismiss: {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                             controller.detailDevice = nil
                         }
                     },
                     onForget: {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                             controller.forgetPairedDevice(device)
                         }
                     }
                 )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
                 .zIndex(10)
             }
 
@@ -107,7 +120,8 @@ public struct RootContainerView: View {
                 .zIndex(30)
             }
         }
-        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: controller.detailDevice?.id)
+        .animation(.spring(response: 0.36, dampingFraction: 0.88), value: controller.route)
+        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: controller.detailDevice?.id)
         .animation(.spring(response: 0.3, dampingFraction: 0.82), value: controller.incomingPairRequest?.id)
         .animation(.spring(response: 0.28, dampingFraction: 0.82), value: controller.noticeBanner)
         .fileImporter(
@@ -122,16 +136,23 @@ public struct RootContainerView: View {
     }
 
     private var tabsScaffold: some View {
-        Group {
-            switch controller.activeTab {
-            case .home:
-                HomeView(controller: controller, onPickFiles: { showingFilePicker = true })
-            case .history:
-                HistoryView(controller: controller)
-            case .settings:
-                SettingsView(controller: controller)
-            }
+        ZStack {
+            HomeView(controller: controller, onPickFiles: { showingFilePicker = true })
+                .opacity(controller.activeTab == .home ? 1 : 0)
+                .offset(y: controller.activeTab == .home ? 0 : 6)
+                .allowsHitTesting(controller.activeTab == .home)
+
+            HistoryView(controller: controller)
+                .opacity(controller.activeTab == .history ? 1 : 0)
+                .offset(y: controller.activeTab == .history ? 0 : 6)
+                .allowsHitTesting(controller.activeTab == .history)
+
+            SettingsView(controller: controller)
+                .opacity(controller.activeTab == .settings ? 1 : 0)
+                .offset(y: controller.activeTab == .settings ? 0 : 6)
+                .allowsHitTesting(controller.activeTab == .settings)
         }
+        .animation(.spring(response: 0.28, dampingFraction: 0.88), value: controller.activeTab)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             FloatingTabBar(activeTab: $controller.activeTab)

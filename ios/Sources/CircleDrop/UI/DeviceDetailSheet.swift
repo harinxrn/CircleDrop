@@ -8,6 +8,7 @@ public struct DeviceDetailOverlay: View {
     public let onForget: () -> Void
 
     @State private var confirmingRemoval = false
+    @State private var dragOffset: CGFloat = 0
 
     public init(device: PairedDevice, onDismiss: @escaping () -> Void, onForget: @escaping () -> Void) {
         self.device = device
@@ -17,8 +18,9 @@ public struct DeviceDetailOverlay: View {
 
     public var body: some View {
         ZStack(alignment: .bottom) {
-            CDColor.canvas.opacity(0.68)
+            CDColor.canvas.opacity(max(0, 0.68 - Double(dragOffset / 400.0)))
                 .ignoresSafeArea()
+                .transition(.opacity)
                 .onTapGesture(perform: onDismiss)
 
             VStack(alignment: .leading, spacing: 0) {
@@ -142,6 +144,24 @@ public struct DeviceDetailOverlay: View {
                     .stroke(CDColor.border, lineWidth: 1)
                 )
             )
+            .offset(y: max(0, dragOffset))
+            .gesture(
+                DragGesture()
+                    .onChanged { value in
+                        dragOffset = max(0, value.translation.height)
+                    }
+                    .onEnded { value in
+                        if value.translation.height > 90 || value.predictedEndTranslation.height > 180 {
+                            onDismiss()
+                        } else {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                                dragOffset = 0
+                            }
+                        }
+                    }
+            )
+            .transition(.move(edge: .bottom))
+            .animation(.spring(response: 0.28, dampingFraction: 0.84), value: confirmingRemoval)
         }
     }
 }

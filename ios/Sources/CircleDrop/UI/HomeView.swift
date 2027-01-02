@@ -123,13 +123,12 @@ public struct HomeView: View {
                         Text("Receive files")
                             .font(CDType.deviceName)
                             .foregroundStyle(CDColor.textPrimary)
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(controller.receiveEnabled ? CDColor.online : CDColor.offlineDot)
-                                .frame(width: 7, height: 7)
+                        HStack(spacing: 5) {
+                            OnlineStatusDot(online: controller.receiveEnabled)
                             Text(controller.receiveEnabled ? "Ready" : "Paused")
                                 .font(CDType.secondary)
                                 .foregroundStyle(CDColor.textSecondary)
+                                .contentTransition(.interpolate)
                         }
                     }
                     Spacer()

@@ -64,9 +64,11 @@ public struct SettingsView: View {
                                 Text(PairingCrypto.formatCompareCode(controller.pairingPin))
                                     .font(CDType.monoDetail)
                                     .foregroundStyle(CDColor.textPrimary)
+                                    .contentTransition(.numericText())
+                                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
                                     .padding(.trailing, 10)
                                 Button {
-                                    withAnimation(.easeInOut(duration: 0.14)) { showPin = false }
+                                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) { showPin = false }
                                 } label: {
                                     Text("Hide")
                                         .font(CDType.secondary)
@@ -77,7 +79,7 @@ public struct SettingsView: View {
                                 .buttonStyle(.plain)
                             } else {
                                 Button {
-                                    withAnimation(.easeInOut(duration: 0.14)) { showPin = true }
+                                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) { showPin = true }
                                 } label: {
                                     Text("Show")
                                         .font(CDType.secondary)

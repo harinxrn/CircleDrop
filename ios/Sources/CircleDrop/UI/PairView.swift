@@ -70,7 +70,7 @@ public struct PairDiscoveryView: View {
                     .padding(.top, 16)
 
                     Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
                             showIPFields.toggle()
                         }
                     } label: {
@@ -84,56 +84,59 @@ public struct PairDiscoveryView: View {
                     .padding(.top, 8)
 
                     if showIPFields {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("IP address")
-                                    .font(CDType.secondary)
-                                    .foregroundStyle(CDColor.textSecondary)
-                                TextField("192.168.1.42", text: $ipAddress)
-                                    .font(CDType.monoDetail)
-                                    .foregroundStyle(CDColor.textPrimary)
-                                    #if os(iOS)
-                                    .keyboardType(.decimalPad)
-                                    #endif
-                                    .autocorrectionDisabled()
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 50)
-                                    .background(CDColor.surface1)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .stroke(CDColor.border, lineWidth: 1)
-                                    )
-                            }
-                            .frame(maxWidth: .infinity)
+                        VStack(spacing: 0) {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("IP address")
+                                        .font(CDType.secondary)
+                                        .foregroundStyle(CDColor.textSecondary)
+                                    TextField("192.168.1.42", text: $ipAddress)
+                                        .font(CDType.monoDetail)
+                                        .foregroundStyle(CDColor.textPrimary)
+                                        #if os(iOS)
+                                        .keyboardType(.decimalPad)
+                                        #endif
+                                        .autocorrectionDisabled()
+                                        .padding(.horizontal, 14)
+                                        .frame(height: 50)
+                                        .background(CDColor.surface1)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .stroke(CDColor.border, lineWidth: 1)
+                                        )
+                                }
+                                .frame(maxWidth: .infinity)
 
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Port")
-                                    .font(CDType.secondary)
-                                    .foregroundStyle(CDColor.textSecondary)
-                                TextField("53317", text: $portText)
-                                    .font(CDType.monoDetail)
-                                    .foregroundStyle(CDColor.textPrimary)
-                                    #if os(iOS)
-                                    .keyboardType(.numberPad)
-                                    #endif
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 50)
-                                    .background(CDColor.surface1)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .stroke(CDColor.border, lineWidth: 1)
-                                    )
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Port")
+                                        .font(CDType.secondary)
+                                        .foregroundStyle(CDColor.textSecondary)
+                                    TextField("53317", text: $portText)
+                                        .font(CDType.monoDetail)
+                                        .foregroundStyle(CDColor.textPrimary)
+                                        #if os(iOS)
+                                        .keyboardType(.numberPad)
+                                        #endif
+                                        .padding(.horizontal, 14)
+                                        .frame(height: 50)
+                                        .background(CDColor.surface1)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .stroke(CDColor.border, lineWidth: 1)
+                                        )
+                                }
+                                .frame(width: 108)
                             }
-                            .frame(width: 108)
-                        }
-                        .padding(.top, 16)
+                            .padding(.top, 16)
 
-                        PrimaryPillButton("Connect") {
-                            controller.connectByIP(ip: ipAddress, portText: portText)
+                            PrimaryPillButton("Connect") {
+                                controller.connectByIP(ip: ipAddress, portText: portText)
+                            }
+                            .padding(.top, 18)
                         }
-                        .padding(.top, 18)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
 
                     if let err = controller.pairError {
