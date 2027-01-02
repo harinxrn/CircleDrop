@@ -403,17 +403,23 @@ public final class CircleDropController {
                     items: items,
                     to: target,
                     senderAlias: self.deviceName,
-                    onItemUpdate: { [weak self] itemId, state, bytes in
+                    onItemUpdate: { [weak self] itemId, state, itemBytes in
                         Task { @MainActor in
                             guard let self, var tx = self.activeTransfer else { return }
                             if let i = tx.items.firstIndex(where: { $0.id == itemId }) {
                                 tx.items[i].state = state
                             }
-                            if case .done = state {
-                                tx.bytesSent += bytes
-                                let elapsed = max(0.1, Date().timeIntervalSince(startTime))
-                                tx.bytesPerSec = Double(tx.bytesSent) / elapsed
+                            let completedBytes = tx.items.reduce(UInt64(0)) { acc, it in
+                                if case .done = it.state { return acc + it.size }
+                                return acc
                             }
+                            let inFlightBytes: UInt64 = {
+                                if case .active = state { return itemBytes }
+                                return 0
+                            }()
+                            tx.bytesSent = min(tx.bytesTotal, completedBytes + inFlightBytes)
+                            let elapsed = max(0.1, Date().timeIntervalSince(startTime))
+                            tx.bytesPerSec = Double(tx.bytesSent) / elapsed
                             self.activeTransfer = tx
                         }
                     }

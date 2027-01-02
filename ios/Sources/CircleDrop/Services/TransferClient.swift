@@ -231,23 +231,26 @@ public final class TransferClient: @unchecked Sendable {
             do {
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                let data = try Data(contentsOf: url, options: .mappedIfSafe)
-                let uploadReq = HttpRequest(
-                    method: "POST",
-                    path: CircleDropProtocol.pathUpload,
-                    query: [
-                        "sessionId": prepared.sessionId,
-                        "fileId": item.id,
-                        "token": token,
-                    ],
-                    headers: ["Content-Type": "application/octet-stream"],
-                    body: data
+                let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+                let fileSize = (attrs[.size] as? NSNumber)?.uint64Value ?? item.size
+                let upResp = try await streamUploadFile(
+                    fileURL: url,
+                    fileSize: fileSize,
+                    sessionId: prepared.sessionId,
+                    fileId: item.id,
+                    token: token,
+                    ip: device.lastIP,
+                    port: device.port,
+                    pinnedFingerprint: device.fingerprint,
+                    onChunkSent: { sentBytes in
+                        let pct = fileSize > 0 ? min(99.9, (Double(sentBytes) / Double(fileSize)) * 100.0) : 100.0
+                        onItemUpdate(item.id, .active(percent: pct), sentBytes)
+                    }
                 )
-                let upResp = try await sendRequest(uploadReq, ip: device.lastIP, port: device.port, pinnedFingerprint: device.fingerprint, timeout: 60)
                 if upResp.status == 200 {
-                    onItemUpdate(item.id, .done, UInt64(data.count))
+                    onItemUpdate(item.id, .done, fileSize)
                 } else {
-                    onItemUpdate(item.id, .failed(message: "Failed"), 0)
+                    onItemUpdate(item.id, .failed(message: "Failed (\(upResp.status))"), 0)
                 }
             } catch {
                 onItemUpdate(item.id, .failed(message: "Failed"), 0)
@@ -290,6 +293,9 @@ public final class TransferClient: @unchecked Sendable {
         let tlsOptions = NWProtocolTLS.Options()
         if let secId = sec_identity_create(identity.secIdentity) {
             sec_protocol_options_set_local_identity(tlsOptions.securityProtocolOptions, secId)
+            sec_protocol_options_set_challenge_block(tlsOptions.securityProtocolOptions, { _, completion in
+                completion(secId)
+            }, queue)
         }
         sec_protocol_options_set_min_tls_protocol_version(tlsOptions.securityProtocolOptions, .TLSv12)
 
@@ -344,7 +350,7 @@ public final class TransferClient: @unchecked Sendable {
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
                     var next = accumulated
                     if let data { next.append(data) }
-                    if isComplete || error != nil {
+                    if HttpResponse.isCompleteMessage(next) || isComplete || error != nil {
                         once.run {
                             connection.cancel()
                             if capture.mismatch {
@@ -379,6 +385,135 @@ public final class TransferClient: @unchecked Sendable {
                         connection.cancel()
                         continuation.resume(throwing: capture.mismatch ? TransferClientError.fingerprintMismatch : TransferClientError.unreachable)
                     }
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+        }
+    }
+
+    private func streamUploadFile(
+        fileURL: URL,
+        fileSize: UInt64,
+        sessionId: String,
+        fileId: String,
+        token: String,
+        ip: String,
+        port: UInt16,
+        pinnedFingerprint: String,
+        onChunkSent: @escaping @Sendable (UInt64) -> Void
+    ) async throws -> HttpResponse {
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+            throw TransferClientError.unreachable
+        }
+        let tlsOptions = NWProtocolTLS.Options()
+        if let secId = sec_identity_create(identity.secIdentity) {
+            sec_protocol_options_set_local_identity(tlsOptions.securityProtocolOptions, secId)
+            sec_protocol_options_set_challenge_block(tlsOptions.securityProtocolOptions, { _, completion in
+                completion(secId)
+            }, queue)
+        }
+        sec_protocol_options_set_min_tls_protocol_version(tlsOptions.securityProtocolOptions, .TLSv12)
+
+        final class CertCapture: @unchecked Sendable {
+            var mismatch = false
+        }
+        let capture = CertCapture()
+        let expectedUpper = pinnedFingerprint.uppercased()
+
+        sec_protocol_options_set_verify_block(tlsOptions.securityProtocolOptions, { _, trust, completion in
+            let secTrust = sec_trust_copy_ref(trust).takeRetainedValue()
+            if let chain = SecTrustCopyCertificateChain(secTrust) as? [SecCertificate], let leaf = chain.first {
+                let fp = DeviceIdentityStore.sha256Fingerprint(of: leaf)
+                let ok = HexCodec.secretEquals(fp, expectedUpper)
+                capture.mismatch = !ok
+                completion(ok)
+                return
+            }
+            capture.mismatch = true
+            completion(false)
+        }, queue)
+
+        let params = NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
+        let connection = NWConnection(host: NWEndpoint.Host(ip), port: nwPort, using: params)
+
+        let encSid = sessionId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sessionId
+        let encFid = fileId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? fileId
+        let encTok = token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? token
+        let header = "POST \(CircleDropProtocol.pathUpload)?fileId=\(encFid)&sessionId=\(encSid)&token=\(encTok) HTTP/1.1\r\nHost: \(ip):\(port)\r\nContent-Type: application/octet-stream\r\nContent-Length: \(fileSize)\r\nConnection: close\r\n\r\n"
+        let headerData = Data(header.utf8)
+        let handle = try FileHandle(forReadingFrom: fileURL)
+
+        return try await withCheckedThrowingContinuation { continuation in
+            final class Once: @unchecked Sendable {
+                private let lock = NSLock()
+                private var done = false
+                func run(_ block: () -> Void) {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    guard !done else { return }
+                    done = true
+                    block()
+                }
+            }
+            let once = Once()
+
+            @Sendable func finish(_ result: Result<HttpResponse, Error>) {
+                once.run {
+                    try? handle.close()
+                    connection.cancel()
+                    continuation.resume(with: result)
+                }
+            }
+
+            @Sendable func readResponse(accumulated: Data) {
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
+                    var next = accumulated
+                    if let data { next.append(data) }
+                    if HttpResponse.isCompleteMessage(next) || isComplete || error != nil {
+                        if capture.mismatch {
+                            finish(.failure(TransferClientError.fingerprintMismatch))
+                        } else if let parsed = HttpResponse.parse(next) {
+                            finish(.success(parsed))
+                        } else {
+                            finish(.failure(TransferClientError.unreachable))
+                        }
+                    } else {
+                        readResponse(accumulated: next)
+                    }
+                }
+            }
+
+            @Sendable func sendNextChunk(sentSoFar: UInt64) {
+                let chunk = (try? handle.read(upToCount: 65536)) ?? Data()
+                if chunk.isEmpty {
+                    readResponse(accumulated: Data())
+                    return
+                }
+                let nextSent = sentSoFar + UInt64(chunk.count)
+                connection.send(content: chunk, completion: .contentProcessed { err in
+                    if err != nil {
+                        finish(.failure(TransferClientError.unreachable))
+                    } else {
+                        onChunkSent(nextSent)
+                        sendNextChunk(sentSoFar: nextSent)
+                    }
+                })
+            }
+
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    connection.send(content: headerData, completion: .contentProcessed { err in
+                        if err != nil {
+                            finish(.failure(TransferClientError.unreachable))
+                        } else {
+                            sendNextChunk(sentSoFar: 0)
+                        }
+                    })
+                case .failed:
+                    finish(.failure(capture.mismatch ? TransferClientError.fingerprintMismatch : TransferClientError.unreachable))
                 default:
                     break
                 }

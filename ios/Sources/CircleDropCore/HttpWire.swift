@@ -128,4 +128,20 @@ public struct HttpResponse: Sendable, Equatable, Error {
         }
         return HttpResponse(status: code, reason: reason, contentType: contentType, body: Data(raw[range.upperBound...]))
     }
+
+    /// Returns true once HTTP headers and all declared Content-Length bytes have arrived.
+    public static func isCompleteMessage(_ raw: Data) -> Bool {
+        let separator = Data("\r\n\r\n".utf8)
+        guard let range = raw.range(of: separator) else { return false }
+        guard let headerBlock = String(data: raw[..<range.lowerBound], encoding: .utf8) else { return false }
+        for line in headerBlock.components(separatedBy: "\r\n").dropFirst() {
+            if line.lowercased().hasPrefix("content-length:") {
+                let val = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
+                if let expected = Int(val) {
+                    return (raw.count - range.upperBound) >= expected
+                }
+            }
+        }
+        return false
+    }
 }

@@ -19,8 +19,6 @@ public struct DeviceIdentity: @unchecked Sendable {
 public enum DeviceIdentityStore {
     private static let keyTag = "com.circledrop.ios.tls.identity.p256.key"
     private static let certLabel = "com.circledrop.ios.tls.identity.p256.cert"
-    private static let rawKeyAccount = "com.circledrop.ios.tls.identity.p256.raw"
-    private static let service = "com.circledrop.ios"
 
     public static func loadOrCreate(commonName: String) throws -> DeviceIdentity {
         if let existing = try? loadExisting() {
@@ -41,20 +39,28 @@ public enum DeviceIdentityStore {
             throw IdentityError.missingCertificate
         }
 
+        // Query all Keychain identities without kSecAttrLabel filter (iOS Keychain joins
+        // kSecClassKey + kSecClassCertificate by public key hash and often fails when filtered by label).
         let idQuery: [String: Any] = [
             kSecClass as String: kSecClassIdentity,
-            kSecAttrLabel as String: certLabel,
+            kSecMatchLimit as String: kSecMatchLimitAll,
             kSecReturnRef as String: true,
         ]
-        var idItem: CFTypeRef?
-        if SecItemCopyMatching(idQuery as CFDictionary, &idItem) == errSecSuccess,
-           let raw = idItem, CFGetTypeID(raw) == SecIdentityGetTypeID() {
-            let identity = unsafeBitCast(raw, to: SecIdentity.self)
-            return DeviceIdentity(
-                certificateDER: certDER,
-                secIdentity: identity,
-                fingerprint: X509DerBuilder.sha256FingerprintUpper(certDER)
-            )
+        var idItems: CFTypeRef?
+        let status = SecItemCopyMatching(idQuery as CFDictionary, &idItems)
+        if status == errSecSuccess, let identities = idItems as? [SecIdentity] {
+            for identity in identities {
+                var secCert: SecCertificate?
+                if SecIdentityCopyCertificate(identity, &secCert) == errSecSuccess,
+                   let secCert,
+                   (SecCertificateCopyData(secCert) as Data) == certDER {
+                    return DeviceIdentity(
+                        certificateDER: certDER,
+                        secIdentity: identity,
+                        fingerprint: X509DerBuilder.sha256FingerprintUpper(certDER)
+                    )
+                }
+            }
         }
         throw IdentityError.missingIdentity
     }
@@ -81,13 +87,15 @@ public enum DeviceIdentityStore {
             throw IdentityError.certificateCreationFailed
         }
 
-        // Remove any stale items before inserting fresh identity pair.
+        // Clean any stale items before storing fresh key + certificate pair.
         SecItemDelete([kSecClass as String: kSecClassKey, kSecAttrApplicationTag as String: Data(keyTag.utf8)] as CFDictionary)
+        SecItemDelete([kSecClass as String: kSecClassKey, kSecAttrLabel as String: certLabel] as CFDictionary)
         SecItemDelete([kSecClass as String: kSecClassCertificate, kSecAttrLabel as String: certLabel] as CFDictionary)
 
         let addKey: [String: Any] = [
             kSecClass as String: kSecClassKey,
             kSecValueRef as String: secKey,
+            kSecAttrLabel as String: certLabel,
             kSecAttrApplicationTag as String: Data(keyTag.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
@@ -106,10 +114,6 @@ public enum DeviceIdentityStore {
         guard certStatus == errSecSuccess || certStatus == errSecDuplicateItem else {
             throw IdentityError.keychainError(certStatus)
         }
-
-        // Persist raw key backup only if needed for diagnostics? No — Keychain holds SecKey directly.
-        _ = rawKeyAccount
-        _ = service
 
         return try loadExisting()
     }

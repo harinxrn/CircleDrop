@@ -52,8 +52,9 @@ public final class LocalSendServer: @unchecked Sendable {
             sec_protocol_options_set_local_identity(tlsOptions.securityProtocolOptions, secId)
         }
         sec_protocol_options_set_min_tls_protocol_version(tlsOptions.securityProtocolOptions, .TLSv12)
-        // Accept any self-signed client cert during handshake; application layer verifies SHA-256 fingerprint.
-        sec_protocol_options_set_peer_authentication_required(tlsOptions.securityProtocolOptions, false)
+        // Request client certificate so CircleDrop peers present their pinned mTLS identity;
+        // verify_block accepts self-signed certs and application layer enforces trust/blocklist.
+        sec_protocol_options_set_peer_authentication_required(tlsOptions.securityProtocolOptions, true)
         sec_protocol_options_set_verify_block(tlsOptions.securityProtocolOptions, { _, _, completion in
             completion(true)
         }, queue)
