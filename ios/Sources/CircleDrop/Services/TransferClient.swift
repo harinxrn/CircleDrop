@@ -473,12 +473,37 @@ public final class TransferClient: @unchecked Sendable {
             }
             let once = Once()
 
+            final class Watchdog: @unchecked Sendable {
+                private let lock = NSLock()
+                private var workItem: DispatchWorkItem?
+                func arm(on queue: DispatchQueue, seconds: TimeInterval, onTimeout: @escaping @Sendable () -> Void) {
+                    lock.lock()
+                    workItem?.cancel()
+                    let item = DispatchWorkItem(block: onTimeout)
+                    workItem = item
+                    lock.unlock()
+                    queue.asyncAfter(deadline: .now() + seconds, execute: item)
+                }
+                func cancel() {
+                    lock.lock()
+                    workItem?.cancel()
+                    workItem = nil
+                    lock.unlock()
+                }
+            }
+            let watchdog = Watchdog()
+
             @Sendable func finish(_ result: Result<HttpResponse, Error>) {
                 once.run {
+                    watchdog.cancel()
                     try? handle.close()
                     connection.cancel()
                     continuation.resume(with: result)
                 }
+            }
+
+            watchdog.arm(on: queue, seconds: 30) {
+                finish(.failure(TransferClientError.unreachable))
             }
 
             @Sendable func readResponse(accumulated: Data) {
@@ -502,6 +527,9 @@ public final class TransferClient: @unchecked Sendable {
             @Sendable func sendNextChunk(sentSoFar: UInt64) {
                 let chunk = (try? handle.read(upToCount: 65536)) ?? Data()
                 if chunk.isEmpty {
+                    watchdog.arm(on: queue, seconds: 30) {
+                        finish(.failure(TransferClientError.unreachable))
+                    }
                     readResponse(accumulated: Data())
                     return
                 }
@@ -510,6 +538,9 @@ public final class TransferClient: @unchecked Sendable {
                     if err != nil {
                         finish(.failure(TransferClientError.unreachable))
                     } else {
+                        watchdog.arm(on: self.queue, seconds: 30) {
+                            finish(.failure(TransferClientError.unreachable))
+                        }
                         onChunkSent(nextSent)
                         sendNextChunk(sentSoFar: nextSent)
                     }

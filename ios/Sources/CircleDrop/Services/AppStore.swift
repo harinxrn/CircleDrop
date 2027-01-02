@@ -60,14 +60,7 @@ public final class AppStore: @unchecked Sendable {
            let decoded = try? JSONDecoder().decode(PersistedAppState.self, from: data) {
             self.state = decoded
         } else {
-            self.state = PersistedAppState(
-                deviceName: "iPhone",
-                receiveEnabled: true,
-                pairedDevices: [],
-                trustedSenders: [],
-                blockedFingerprints: [],
-                history: []
-            )
+            self.state = PersistedAppState.makeDefault()
         }
 
         if let storedPin = Self.loadPinFromKeychain(), storedPin.count == 6 {

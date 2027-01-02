@@ -3,12 +3,48 @@ import Foundation
 import Network
 import Security
 
-/// LocalSend v2 + CircleDrop v1 HTTPS/mTLS server running on port 53317.
+/// LocalSend v2 + CircleDrop v1 HTTPS server running on port 53317.
+/// Streams incoming `/upload` bodies directly to disk via FileHandle to avoid RAM spikes on large videos.
 public final class LocalSendServer: @unchecked Sendable {
     private struct ActiveReceiveSession {
         let sessionId: String
         let senderAlias: String
         var expectedFiles: [String: (meta: FileMetadataPayload, token: String)]
+    }
+
+    private final class UploadStreamState: @unchecked Sendable {
+        let sessionId: String
+        let fileId: String
+        let token: String
+        let fileName: String
+        let senderAlias: String
+        let expectedBytes: Int
+        let partURL: URL
+        let finalURL: URL
+        let handle: FileHandle
+        var writtenBytes: Int = 0
+
+        init(
+            sessionId: String,
+            fileId: String,
+            token: String,
+            fileName: String,
+            senderAlias: String,
+            expectedBytes: Int,
+            partURL: URL,
+            finalURL: URL,
+            handle: FileHandle
+        ) {
+            self.sessionId = sessionId
+            self.fileId = fileId
+            self.token = token
+            self.fileName = fileName
+            self.senderAlias = senderAlias
+            self.expectedBytes = expectedBytes
+            self.partURL = partURL
+            self.finalURL = finalURL
+            self.handle = handle
+        }
     }
 
     private let queue = DispatchQueue(label: "com.circledrop.ios.server")
@@ -43,6 +79,10 @@ public final class LocalSendServer: @unchecked Sendable {
         self.onPeerRegistered = onPeerRegistered
     }
 
+    public var isRunning: Bool {
+        listener != nil
+    }
+
     public func start() throws {
         guard listener == nil else { return }
         guard let nwPort = NWEndpoint.Port(rawValue: port) else { return }
@@ -66,6 +106,13 @@ public final class LocalSendServer: @unchecked Sendable {
         params.allowLocalEndpointReuse = true
 
         let nwListener = try NWListener(using: params, on: nwPort)
+        nwListener.stateUpdateHandler = { [weak self] state in
+            if case .failed = state {
+                self?.listener = nil
+            } else if case .cancelled = state {
+                self?.listener = nil
+            }
+        }
         nwListener.newConnectionHandler = { [weak self] connection in
             self?.handleConnection(connection)
         }
@@ -80,52 +127,212 @@ public final class LocalSendServer: @unchecked Sendable {
 
     private func handleConnection(_ connection: NWConnection) {
         connection.start(queue: queue)
-        receiveFullRequest(on: connection, buffer: Data())
+        receiveHeaders(on: connection, buffer: Data())
     }
 
-    private func receiveFullRequest(on connection: NWConnection, buffer: Data) {
+    private func receiveHeaders(on connection: NWConnection, buffer: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] chunk, _, isComplete, error in
             guard let self else { return }
             var acc = buffer
             if let chunk { acc.append(chunk) }
 
             let sep = Data("\r\n\r\n".utf8)
-            if let headerRange = acc.range(of: sep),
-               let headerStr = String(data: acc[..<headerRange.lowerBound], encoding: .utf8) {
-                let expectedBodyLen = Self.parseContentLength(from: headerStr)
-                let currentBodyLen = acc.count - headerRange.upperBound
-                if currentBodyLen >= expectedBodyLen || isComplete {
-                    self.processRawRequest(acc, on: connection)
+            if let headerRange = acc.range(of: sep) {
+                let headerData = Data(acc[..<headerRange.upperBound])
+                let initialBody = Data(acc[headerRange.upperBound...])
+                guard let headReq = HttpRequest.parse(headerData) else {
+                    self.sendReply(.text(400, "Bad Request", "Malformed HTTP request"), on: connection)
                     return
                 }
-            }
+                let expectedBodyLen = Int(headReq.headers["content-length"] ?? "") ?? 0
 
-            if isComplete || error != nil {
-                if !acc.isEmpty {
-                    self.processRawRequest(acc, on: connection)
+                // Stream /upload directly to disk so large videos never blow up iOS memory.
+                if headReq.method == "POST" && headReq.path == CircleDropProtocol.pathUpload {
+                    self.beginStreamingUpload(headReq, expectedBytes: expectedBodyLen, initialBody: initialBody, isComplete: isComplete, on: connection)
+                    return
+                }
+
+                // Small JSON/text endpoints: read bounded body up to 256 KB.
+                if expectedBodyLen > 256 * 1024 {
+                    self.sendReply(.text(413, "Payload Too Large", "Payload too large"), on: connection)
+                    return
+                }
+                if initialBody.count >= expectedBodyLen || isComplete {
+                    let fullReq = HttpRequest(
+                        method: headReq.method,
+                        path: headReq.path,
+                        query: headReq.query,
+                        headers: headReq.headers,
+                        body: initialBody
+                    )
+                    self.dispatchSmallRequest(fullReq, on: connection)
                 } else {
-                    connection.cancel()
+                    self.receiveSmallBody(headReq, expectedBytes: expectedBodyLen, accumulated: initialBody, on: connection)
                 }
                 return
             }
 
-            self.receiveFullRequest(on: connection, buffer: acc)
+            if acc.count > 16 * 1024 {
+                self.sendReply(.text(431, "Request Header Fields Too Large", "Headers too large"), on: connection)
+                return
+            }
+            if isComplete || error != nil {
+                connection.cancel()
+                return
+            }
+            self.receiveHeaders(on: connection, buffer: acc)
         }
     }
 
-    private func processRawRequest(_ raw: Data, on connection: NWConnection) {
-        let clientFP = Self.extractClientFingerprint(from: connection)
-        let sourceIP = Self.extractRemoteIP(from: connection) ?? "0.0.0.0"
+    private func receiveSmallBody(_ head: HttpRequest, expectedBytes: Int, accumulated: Data, on connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] chunk, _, isComplete, error in
+            guard let self else { return }
+            var body = accumulated
+            if let chunk { body.append(chunk) }
+            if body.count >= expectedBytes || isComplete || error != nil {
+                let fullReq = HttpRequest(
+                    method: head.method,
+                    path: head.path,
+                    query: head.query,
+                    headers: head.headers,
+                    body: body
+                )
+                self.dispatchSmallRequest(fullReq, on: connection)
+            } else {
+                self.receiveSmallBody(head, expectedBytes: expectedBytes, accumulated: body, on: connection)
+            }
+        }
+    }
 
-        let reply: HttpResponse
-        if let req = HttpRequest.parse(raw) {
-            reply = route(req, sourceIP: sourceIP, clientFingerprint: clientFP)
-        } else {
-            reply = .text(400, "Bad Request", "Malformed HTTP request")
+    private func beginStreamingUpload(_ req: HttpRequest, expectedBytes: Int, initialBody: Data, isComplete: Bool, on connection: NWConnection) {
+        guard let sid = req.query["sessionId"],
+              let fileId = req.query["fileId"],
+              let token = req.query["token"] else {
+            sendReply(.text(400, "Bad Request", "Missing upload parameters"), on: connection)
+            return
         }
 
-        let payload = reply.serialize()
-        connection.send(content: payload, completion: .contentProcessed { _ in
+        sessionLock.lock()
+        guard let session = activeSession,
+              HexCodec.secretEquals(session.sessionId, sid),
+              let entry = session.expectedFiles[fileId],
+              HexCodec.secretEquals(entry.token, token) else {
+            sessionLock.unlock()
+            sendReply(.text(403, "Forbidden", "Invalid upload session or token"), on: connection)
+            return
+        }
+        let senderAlias = session.senderAlias
+        let fileName = entry.meta.fileName
+        sessionLock.unlock()
+
+        let fm = FileManager.default
+        try? fm.createDirectory(at: store.receiveDirectory, withIntermediateDirectories: true)
+        let finalURL = FileSanitizer.uniqueDestinationURL(in: store.receiveDirectory, fileName: fileName)
+        let partURL = store.receiveDirectory.appendingPathComponent(".\(UUID().uuidString).circledrop-part")
+        fm.createFile(atPath: partURL.path, contents: nil)
+
+        guard let handle = try? FileHandle(forWritingTo: partURL) else {
+            try? fm.removeItem(at: partURL)
+            sendReply(.text(500, "Internal Server Error", "Could not open destination file"), on: connection)
+            return
+        }
+
+        let state = UploadStreamState(
+            sessionId: sid,
+            fileId: fileId,
+            token: token,
+            fileName: finalURL.lastPathComponent,
+            senderAlias: senderAlias,
+            expectedBytes: expectedBytes,
+            partURL: partURL,
+            finalURL: finalURL,
+            handle: handle
+        )
+
+        if !initialBody.isEmpty {
+            do {
+                try state.handle.write(contentsOf: initialBody)
+                state.writtenBytes += initialBody.count
+            } catch {
+                abortStreamingUpload(state, reply: .text(500, "Internal Server Error", "Write error"), on: connection)
+                return
+            }
+        }
+
+        if state.writtenBytes >= state.expectedBytes || isComplete {
+            finishStreamingUpload(state, on: connection)
+        } else {
+            continueStreamingUpload(state, on: connection)
+        }
+    }
+
+    private func continueStreamingUpload(_ state: UploadStreamState, on connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] chunk, _, isComplete, error in
+            guard let self else { return }
+            if let chunk, !chunk.isEmpty {
+                do {
+                    try state.handle.write(contentsOf: chunk)
+                    state.writtenBytes += chunk.count
+                } catch {
+                    self.abortStreamingUpload(state, reply: .text(500, "Internal Server Error", "Write error"), on: connection)
+                    return
+                }
+            }
+            if state.writtenBytes >= state.expectedBytes || isComplete {
+                self.finishStreamingUpload(state, on: connection)
+            } else if error != nil {
+                self.abortStreamingUpload(state, reply: .text(400, "Bad Request", "Upload interrupted"), on: connection)
+            } else {
+                self.continueStreamingUpload(state, on: connection)
+            }
+        }
+    }
+
+    private func finishStreamingUpload(_ state: UploadStreamState, on connection: NWConnection) {
+        try? state.handle.close()
+        let fm = FileManager.default
+        do {
+            try fm.moveItem(at: state.partURL, to: state.finalURL)
+        } catch {
+            try? fm.removeItem(at: state.partURL)
+            sendReply(.text(500, "Internal Server Error", "Could not finalize file"), on: connection)
+            return
+        }
+
+        sessionLock.lock()
+        if var session = activeSession, HexCodec.secretEquals(session.sessionId, state.sessionId) {
+            session.expectedFiles.removeValue(forKey: state.fileId)
+            activeSession = session.expectedFiles.isEmpty ? nil : session
+        }
+        sessionLock.unlock()
+
+        let history = HistoryEntry(
+            direction: .received,
+            fileName: state.fileName,
+            peerAlias: state.senderAlias,
+            byteCount: UInt64(state.writtenBytes),
+            localRelativePath: state.finalURL.lastPathComponent
+        )
+        store.appendHistory(history)
+        onFileReceived(history)
+        sendReply(.text(200, "OK", "Uploaded"), on: connection)
+    }
+
+    private func abortStreamingUpload(_ state: UploadStreamState, reply: HttpResponse, on connection: NWConnection) {
+        try? state.handle.close()
+        try? FileManager.default.removeItem(at: state.partURL)
+        sendReply(reply, on: connection)
+    }
+
+    private func dispatchSmallRequest(_ req: HttpRequest, on connection: NWConnection) {
+        let clientFP = Self.extractClientFingerprint(from: connection)
+        let sourceIP = Self.extractRemoteIP(from: connection) ?? "0.0.0.0"
+        let reply = route(req, sourceIP: sourceIP, clientFingerprint: clientFP)
+        sendReply(reply, on: connection)
+    }
+
+    private func sendReply(_ reply: HttpResponse, on connection: NWConnection) {
+        connection.send(content: reply.serialize(), completion: .contentProcessed { _ in
             connection.cancel()
         })
     }
@@ -187,9 +394,6 @@ public final class LocalSendServer: @unchecked Sendable {
         case ("POST", CircleDropProtocol.pathPrepareUpload):
             return handlePrepareUpload(req, clientFingerprint: clientFingerprint)
 
-        case ("POST", CircleDropProtocol.pathUpload):
-            return handleUpload(req)
-
         case ("POST", CircleDropProtocol.pathCancel):
             if let sid = req.query["sessionId"] {
                 sessionLock.lock()
@@ -242,58 +446,6 @@ public final class LocalSendServer: @unchecked Sendable {
         sessionLock.unlock()
 
         return .json(200, "OK", PrepareUploadResponse(sessionId: sessionId, files: tokens))
-    }
-
-    private func handleUpload(_ req: HttpRequest) -> HttpResponse {
-        guard let sid = req.query["sessionId"],
-              let fileId = req.query["fileId"],
-              let token = req.query["token"] else {
-            return .text(400, "Bad Request", "Missing upload parameters")
-        }
-
-        sessionLock.lock()
-        guard var session = activeSession,
-              HexCodec.secretEquals(session.sessionId, sid),
-              let entry = session.expectedFiles[fileId],
-              HexCodec.secretEquals(entry.token, token) else {
-            sessionLock.unlock()
-            return .text(403, "Forbidden", "Invalid upload session or token")
-        }
-        session.expectedFiles.removeValue(forKey: fileId)
-        let senderAlias = session.senderAlias
-        if session.expectedFiles.isEmpty {
-            activeSession = nil
-        } else {
-            activeSession = session
-        }
-        sessionLock.unlock()
-
-        let destURL = FileSanitizer.uniqueDestinationURL(in: store.receiveDirectory, fileName: entry.meta.fileName)
-        do {
-            try req.body.write(to: destURL, options: .atomic)
-            let history = HistoryEntry(
-                direction: .received,
-                fileName: destURL.lastPathComponent,
-                peerAlias: senderAlias,
-                byteCount: UInt64(req.body.count),
-                localRelativePath: destURL.lastPathComponent
-            )
-            store.appendHistory(history)
-            onFileReceived(history)
-            return .text(200, "OK", "Uploaded")
-        } catch {
-            return .text(500, "Internal Server Error", "Could not save file")
-        }
-    }
-
-    private static func parseContentLength(from headers: String) -> Int {
-        for line in headers.components(separatedBy: "\r\n") {
-            if line.lowercased().hasPrefix("content-length:") {
-                let val = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                return Int(val) ?? 0
-            }
-        }
-        return 0
     }
 
     private static func extractClientFingerprint(from connection: NWConnection) -> String? {
