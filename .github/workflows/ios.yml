@@ -1,0 +1,157 @@
+name: iOS Build & Test
+
+on:
+  push:
+    branches: [feat/ios, main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run CircleDropCore unit tests
+        working-directory: ios
+        run: swift test
+
+      - name: Build CircleDrop iOS SwiftPM target
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -scheme CircleDrop \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate AppIcon and build unsigned .ipa
+        working-directory: ios
+        run: |
+          mkdir -p .ci-build/Assets.xcassets/AppIcon.appiconset
+          cat <<'EOF' > .ci-build/make_icon.swift
+          import AppKit
+          let size = CGSize(width: 1024, height: 1024)
+          let rep = NSBitmapImageRep(
+              bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024,
+              bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+              colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+          )!
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+          let ctx = NSGraphicsContext.current!.cgContext
+          ctx.setFillColor(CGColor(red: 11/255, green: 13/255, blue: 15/255, alpha: 1))
+          ctx.fill(CGRect(origin: .zero, size: size))
+          ctx.setStrokeColor(CGColor(red: 244/255, green: 245/255, blue: 245/255, alpha: 1))
+          ctx.setLineWidth(60)
+          ctx.setLineCap(.round)
+          ctx.setLineJoin(.round)
+          ctx.strokeEllipse(in: CGRect(x: 240, y: 240, width: 544, height: 544))
+          ctx.move(to: CGPoint(x: 512, y: 664))
+          ctx.addLine(to: CGPoint(x: 512, y: 384))
+          ctx.move(to: CGPoint(x: 392, y: 504))
+          ctx.addLine(to: CGPoint(x: 512, y: 384))
+          ctx.addLine(to: CGPoint(x: 632, y: 504))
+          ctx.strokePath()
+          NSGraphicsContext.restoreGraphicsState()
+          let png = rep.representation(using: .png, properties: [:])!
+          try png.write(to: URL(fileURLWithPath: ".ci-build/Assets.xcassets/AppIcon.appiconset/AppIcon.png"))
+          EOF
+          swift .ci-build/make_icon.swift
+
+          cat <<'EOF' > .ci-build/Assets.xcassets/Contents.json
+          {"info":{"author":"xcode","version":1}}
+          EOF
+          cat <<'EOF' > .ci-build/Assets.xcassets/AppIcon.appiconset/Contents.json
+          {
+            "images": [
+              {
+                "filename": "AppIcon.png",
+                "idiom": "universal",
+                "platform": "ios",
+                "size": "1024x1024"
+              }
+            ],
+            "info": { "author": "xcode", "version": 1 }
+          }
+          EOF
+
+          cat <<'EOF' > .ci-build/project.yml
+          name: CircleDropApp
+          options:
+            bundleIdPrefix: com.circledrop
+            deploymentTarget:
+              iOS: "17.0"
+          targets:
+            CircleDropCore:
+              type: framework
+              platform: iOS
+              sources:
+                - path: ../Sources/CircleDropCore
+              settings:
+                base:
+                  SWIFT_VERSION: "6.0"
+                  PRODUCT_BUNDLE_IDENTIFIER: com.circledrop.ios.core
+                  GENERATE_INFOPLIST_FILE: YES
+            CircleDrop:
+              type: application
+              platform: iOS
+              sources:
+                - path: ../Sources/CircleDrop
+                - path: Assets.xcassets
+              dependencies:
+                - target: CircleDropCore
+              entitlements:
+                path: ../CircleDrop.entitlements
+              settings:
+                base:
+                  SWIFT_VERSION: "6.0"
+                  INFOPLIST_FILE: ../Info.plist
+                  GENERATE_INFOPLIST_FILE: NO
+                  PRODUCT_BUNDLE_IDENTIFIER: com.circledrop.ios
+                  PRODUCT_NAME: CircleDrop
+                  MARKETING_VERSION: "1.0.0"
+                  CURRENT_PROJECT_VERSION: "1"
+                  ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+                  TARGETED_DEVICE_FAMILY: "1"
+                  CODE_SIGN_STYLE: Manual
+                  CODE_SIGNING_ALLOWED: NO
+                  CODE_SIGNING_REQUIRED: NO
+          EOF
+
+          xcodegen generate --spec .ci-build/project.yml --project .ci-build
+          xcodebuild \
+            -project .ci-build/CircleDropApp.xcodeproj \
+            -scheme CircleDrop \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath .ci-build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+          APP_PATH=".ci-build/DerivedData/Build/Products/Release-iphoneos/CircleDrop.app"
+          test -d "$APP_PATH"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "UILaunchScreen"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "NSLocalNetworkUsageDescription"
+          mkdir -p .ci-build/ipa/Payload
+          cp -R "$APP_PATH" .ci-build/ipa/Payload/
+          (cd .ci-build/ipa && zip -qr ../../CircleDrop-iOS-1.0.0.ipa Payload)
+          ls -lh CircleDrop-iOS-1.0.0.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CircleDrop-iOS-1.0.0-ipa
+          path: ios/CircleDrop-iOS-1.0.0.ipa
+          if-no-files-found: error
