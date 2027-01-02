@@ -185,7 +185,7 @@ public final class TransferClient: @unchecked Sendable {
         items: [FileTransferItem],
         to device: PairedDevice,
         senderAlias: String,
-        onItemUpdate: @Sendable (String, FileTransferItemState, UInt64) -> Void
+        onItemUpdate: @escaping @Sendable (String, FileTransferItemState, UInt64) -> Void
     ) async throws {
         var metaMap: [String: FileMetadataPayload] = [:]
         for item in items {
