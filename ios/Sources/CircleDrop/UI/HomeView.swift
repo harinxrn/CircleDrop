@@ -12,40 +12,43 @@ public struct HomeView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                // Brand row
-                HStack(spacing: 9) {
-                    CircleDropBrandMark(size: 24)
-                    Text("CircleDrop")
-                        .font(.system(size: 17, weight: .semibold))
+        GeometryReader { geo in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Brand row
+                    HStack(spacing: 9) {
+                        CircleDropBrandMark(size: 24)
+                        Text("CircleDrop")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(CDColor.textPrimary)
+                    }
+                    .padding(.top, 12)
+
+                    // Screen display title
+                    Text("Send files")
+                        .font(CDType.displayTitle)
+                        .tracking(-0.64)
                         .foregroundStyle(CDColor.textPrimary)
-                }
-                .padding(.top, 12)
+                        .padding(.top, 26)
 
-                // Screen display title
-                Text("Send files")
-                    .font(CDType.displayTitle)
-                    .tracking(-0.64)
-                    .foregroundStyle(CDColor.textPrimary)
-                    .padding(.top, 26)
-
-                if controller.pairedDevices.isEmpty {
-                    firstRunEmptyState
-                } else {
-                    pairedContent
+                    if controller.pairedDevices.isEmpty {
+                        Spacer(minLength: 24)
+                        firstRunEmptyState
+                        Spacer(minLength: 32)
+                    } else {
+                        pairedContent
+                    }
                 }
+                .padding(.horizontal, CDSpacing.screenHorizontal)
+                .padding(.bottom, 20)
+                .frame(minHeight: geo.size.height, alignment: .top)
             }
-            .padding(.horizontal, CDSpacing.screenHorizontal)
-            .padding(.bottom, 108)
+            .scrollIndicators(.hidden)
         }
-        .scrollIndicators(.hidden)
     }
 
     private var firstRunEmptyState: some View {
         VStack(spacing: 14) {
-            Spacer().frame(height: 84)
-
             ZStack {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(CDColor.surface1)

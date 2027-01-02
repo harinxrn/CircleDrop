@@ -92,20 +92,27 @@ public struct RootContainerView: View {
     }
 
     private var tabsScaffold: some View {
-        ZStack(alignment: .bottom) {
-            Group {
-                switch controller.activeTab {
-                case .home:
-                    HomeView(controller: controller, onPickFiles: { showingFilePicker = true })
-                case .history:
-                    HistoryView(controller: controller)
-                case .settings:
-                    SettingsView(controller: controller)
-                }
+        Group {
+            switch controller.activeTab {
+            case .home:
+                HomeView(controller: controller, onPickFiles: { showingFilePicker = true })
+            case .history:
+                HistoryView(controller: controller)
+            case .settings:
+                SettingsView(controller: controller)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             FloatingTabBar(activeTab: $controller.activeTab)
+                .background(
+                    LinearGradient(
+                        colors: [CDColor.canvas.opacity(0), CDColor.canvas.opacity(0.92), CDColor.canvas],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .ignoresSafeArea(edges: .bottom)
+                )
         }
     }
 }

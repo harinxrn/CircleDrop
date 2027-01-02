@@ -51,7 +51,7 @@ public struct HistoryView: View {
                 }
             }
             .padding(.horizontal, CDSpacing.screenHorizontal)
-            .padding(.bottom, 108)
+            .padding(.bottom, 20)
         }
         .scrollIndicators(.hidden)
     }
