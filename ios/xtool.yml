@@ -1,0 +1,5 @@
+version: 1
+bundleID: com.circledrop.ios
+product: CircleDrop
+infoPath: Info.plist
+entitlementsPath: CircleDrop.entitlements
