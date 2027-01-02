@@ -309,6 +309,10 @@ public final class TransferClient: @unchecked Sendable {
         return resp
     }
 
+    private static func formatHostHeader(ip: String, port: UInt16) -> String {
+        ip.contains(":") ? "[\(ip)]:\(port)" : "\(ip):\(port)"
+    }
+
     private func sendRequestCapturingFingerprint(
         _ request: HttpRequest,
         ip: String,
@@ -352,7 +356,7 @@ public final class TransferClient: @unchecked Sendable {
 
         let params = NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
         let connection = NWConnection(host: NWEndpoint.Host(ip), port: nwPort, using: params)
-        let serialized = request.serialize(host: "\(ip):\(port)")
+        let serialized = request.serialize(host: Self.formatHostHeader(ip: ip, port: port))
 
         final class CancelBox: @unchecked Sendable {
             private let lock = NSLock()
@@ -503,7 +507,8 @@ public final class TransferClient: @unchecked Sendable {
         let encSid = HttpRequest.encodeQueryComponent(sessionId)
         let encFid = HttpRequest.encodeQueryComponent(fileId)
         let encTok = HttpRequest.encodeQueryComponent(token)
-        let header = "POST \(CircleDropProtocol.pathUpload)?fileId=\(encFid)&sessionId=\(encSid)&token=\(encTok) HTTP/1.1\r\nHost: \(ip):\(port)\r\nContent-Type: application/octet-stream\r\nContent-Length: \(fileSize)\r\nConnection: close\r\n\r\n"
+        let hostHeader = Self.formatHostHeader(ip: ip, port: port)
+        let header = "POST \(CircleDropProtocol.pathUpload)?fileId=\(encFid)&sessionId=\(encSid)&token=\(encTok) HTTP/1.1\r\nHost: \(hostHeader)\r\nContent-Type: application/octet-stream\r\nContent-Length: \(fileSize)\r\nConnection: close\r\n\r\n"
         let headerData = Data(header.utf8)
         let handle = try FileHandle(forReadingFrom: fileURL)
 

@@ -204,6 +204,8 @@ public final class CircleDropController {
     public func startScan() {
         isScanning = true
         pairError = nil
+        let cutoff = Date().addingTimeInterval(-60)
+        discoveredPeers.removeAll { $0.lastSeen < cutoff }
         discovery?.announce()
         Task {
             try? await Task.sleep(for: .seconds(2.5))

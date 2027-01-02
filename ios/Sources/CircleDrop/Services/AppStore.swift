@@ -56,6 +56,10 @@ public final class AppStore: @unchecked Sendable {
         try? fm.createDirectory(at: recvDir, withIntermediateDirectories: true)
         self.receiveDirectory = recvDir
 
+        // Clean any leftover staged media files from a previous interrupted send.
+        let stagingDir = fm.temporaryDirectory.appendingPathComponent("CircleDropSend", isDirectory: true)
+        try? fm.removeItem(at: stagingDir)
+
         if let data = try? Data(contentsOf: stateURL),
            let decoded = try? JSONDecoder().decode(PersistedAppState.self, from: data) {
             self.state = decoded

@@ -31,6 +31,7 @@ public struct RootContainerView: View {
     @State private var showingSendSource = false
     @State private var showingFilePicker = false
     @State private var showingPhotoPicker = false
+    @State private var isPreparingMedia = false
     #if canImport(PhotosUI)
     @State private var pickedPhotos: [PhotosPickerItem] = []
     #endif
@@ -131,6 +132,31 @@ public struct RootContainerView: View {
                 .zIndex(20)
             }
 
+            if isPreparingMedia {
+                ZStack {
+                    CDColor.canvas.opacity(0.68).ignoresSafeArea()
+                    HStack(spacing: 12) {
+                        ProgressView()
+                            .tint(CDColor.textPrimary)
+                        Text("Preparing media...")
+                            .font(CDType.body)
+                            .foregroundStyle(CDColor.textPrimary)
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 16)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(CDColor.surface1)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(CDColor.border, lineWidth: 1)
+                            )
+                    )
+                }
+                .transition(.opacity)
+                .zIndex(25)
+            }
+
             if let notice = controller.noticeBanner {
                 VStack {
                     Spacer()
@@ -180,7 +206,9 @@ public struct RootContainerView: View {
             guard !items.isEmpty else { return }
             let selected = items
             pickedPhotos = []
+            isPreparingMedia = true
             Task {
+                defer { isPreparingMedia = false }
                 var urls: [URL] = []
                 for item in selected {
                     if let staged = try? await item.loadTransferable(type: StagedMediaFile.self) {

@@ -44,7 +44,13 @@ public final class DiscoveryService: @unchecked Sendable {
 
     public func announce() {
         queue.async { [weak self] in
-            self?.sendAnnouncement(announceFlag: true)
+            guard let self else { return }
+            if !self.running || self.group == nil {
+                self.running = true
+                self.startMulticastGroup()
+            } else {
+                self.sendAnnouncement(announceFlag: true)
+            }
         }
     }
 
@@ -54,6 +60,7 @@ public final class DiscoveryService: @unchecked Sendable {
         do {
             descriptor = try NWMulticastGroup(for: [.hostPort(host: .init(CircleDropProtocol.multicastGroup), port: multicastPort)])
         } catch {
+            self.running = false
             return
         }
 
@@ -65,8 +72,15 @@ public final class DiscoveryService: @unchecked Sendable {
             self.handleDatagram(data, remoteEndpoint: message.remoteEndpoint)
         }
         connectionGroup.stateUpdateHandler = { [weak self] state in
-            if case .ready = state {
-                self?.sendAnnouncement(announceFlag: true)
+            guard let self else { return }
+            switch state {
+            case .ready:
+                self.sendAnnouncement(announceFlag: true)
+            case .failed, .cancelled:
+                self.running = false
+                self.group = nil
+            default:
+                break
             }
         }
         connectionGroup.start(queue: queue)
