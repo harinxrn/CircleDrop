@@ -139,14 +139,17 @@ final class CircleDropCoreTests: XCTestCase {
     func testCommitRevealPairingFlow() throws {
         let senderFP = String(repeating: "AA", count: 32)
         let receiverFP = String(repeating: "BB", count: 32)
-        var trusted: [(String, String)] = []
-        var lastPending: PendingPairRequest?
+        final class Box: @unchecked Sendable {
+            var trusted: [(String, String)] = []
+            var lastPending: PendingPairRequest?
+        }
+        let box = Box()
 
         let mgr = PairingSessionManager(
             receiverFingerprint: receiverFP,
             aliasProvider: { "iPhone" },
-            onTrustRecorded: { fp, alias in trusted.append((fp, alias)) },
-            onPendingChanged: { req in lastPending = req }
+            onTrustRecorded: { fp, alias in box.trusted.append((fp, alias)) },
+            onPendingChanged: { req in box.lastPending = req }
         )
 
         let senderNonce = Data(repeating: 0x42, count: 32)
@@ -170,7 +173,7 @@ final class CircleDropCoreTests: XCTestCase {
             senderAlias: "My Laptop",
             receiverAlias: "iPhone"
         )
-        XCTAssertEqual(lastPending?.compareCode, expectedCode)
+        XCTAssertEqual(box.lastPending?.compareCode, expectedCode)
         XCTAssertEqual(expectedCode.count, 6)
 
         // Receiver accepts first, then sender confirms -> accepted & trusted
@@ -180,8 +183,8 @@ final class CircleDropCoreTests: XCTestCase {
         XCTAssertEqual(confirmResp.status, 200)
         let status = try JSONDecoder().decode(PairStatusResponse.self, from: confirmResp.body)
         XCTAssertEqual(status.status, "accepted")
-        XCTAssertEqual(trusted.count, 1)
-        XCTAssertEqual(trusted.first?.0, senderFP)
+        XCTAssertEqual(box.trusted.count, 1)
+        XCTAssertEqual(box.trusted.first?.0, senderFP)
     }
     #endif
 }

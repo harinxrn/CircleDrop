@@ -340,7 +340,7 @@ public final class TransferClient: @unchecked Sendable {
                 }
             }
 
-            func readAll(accumulated: Data) {
+            @Sendable func readAll(accumulated: Data) {
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
                     var next = accumulated
                     if let data { next.append(data) }
