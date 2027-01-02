@@ -71,6 +71,28 @@ final class CircleDropCoreTests: XCTestCase {
         XCTAssertEqual(out, Data("Hello, world".utf8))
     }
 
+    func testPinRateLimiter() {
+        let limiter = PinRateLimiter()
+        let ip = "192.168.1.42"
+        let t0 = Date()
+        for _ in 0..<(PinRateLimiter.maxFailures - 1) {
+            XCTAssertFalse(limiter.recordFailure(ip: ip, now: t0))
+            XCTAssertFalse(limiter.isLocked(ip: ip, now: t0))
+        }
+        // 5th failure triggers 5-minute lockout
+        XCTAssertTrue(limiter.recordFailure(ip: ip, now: t0))
+        XCTAssertTrue(limiter.isLocked(ip: ip, now: t0.addingTimeInterval(60)))
+        XCTAssertFalse(limiter.isLocked(ip: ip, now: t0.addingTimeInterval(PinRateLimiter.lockoutDuration)))
+
+        // Other IP unaffected
+        XCTAssertFalse(limiter.isLocked(ip: "192.168.1.99", now: t0))
+
+        // Success resets counter
+        limiter.recordFailure(ip: ip, now: t0)
+        limiter.recordSuccess(ip: ip)
+        XCTAssertFalse(limiter.isLocked(ip: ip, now: t0))
+    }
+
     func testClipboardSecurityPolicy() {
         let policy = ClipboardPolicy()
         let trustedFP = String(repeating: "11", count: 32)
