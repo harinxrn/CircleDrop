@@ -79,7 +79,7 @@ public struct HttpRequest: Sendable, Equatable {
     }
 }
 
-public struct HttpResponse: Sendable, Equatable {
+public struct HttpResponse: Sendable, Equatable, Error {
     public let status: Int
     public let reason: String
     public let contentType: String
