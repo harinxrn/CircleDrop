@@ -17,7 +17,6 @@ keystore.properties
 *.apk
 *.aab
 /release-assets/
-/.codegraph/
 /ios/.build/
 /ios/.swiftpm/
 /ios/xtool/
