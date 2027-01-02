@@ -18,7 +18,8 @@ public final class LocalSendServer: @unchecked Sendable {
         let token: String
         let fileName: String
         let senderAlias: String
-        let expectedBytes: Int
+        let expectedBytes: Int?
+        let chunkedDecoder: ChunkedBodyDecoder?
         let partURL: URL
         let finalURL: URL
         let handle: FileHandle
@@ -30,7 +31,8 @@ public final class LocalSendServer: @unchecked Sendable {
             token: String,
             fileName: String,
             senderAlias: String,
-            expectedBytes: Int,
+            expectedBytes: Int?,
+            chunked: Bool,
             partURL: URL,
             finalURL: URL,
             handle: FileHandle
@@ -41,6 +43,7 @@ public final class LocalSendServer: @unchecked Sendable {
             self.fileName = fileName
             self.senderAlias = senderAlias
             self.expectedBytes = expectedBytes
+            self.chunkedDecoder = chunked ? ChunkedBodyDecoder() : nil
             self.partURL = partURL
             self.finalURL = finalURL
             self.handle = handle
@@ -144,30 +147,47 @@ public final class LocalSendServer: @unchecked Sendable {
                     self.sendReply(.text(400, "Bad Request", "Malformed HTTP request"), on: connection)
                     return
                 }
-                let expectedBodyLen = Int(headReq.headers["content-length"] ?? "") ?? 0
+                let isChunked = headReq.headers["transfer-encoding"]?.lowercased().contains("chunked") == true
+                let expectedBodyLen = headReq.headers["content-length"].flatMap(Int.init)
 
                 // Stream /upload directly to disk so large videos never blow up iOS memory.
                 if headReq.method == "POST" && headReq.path == CircleDropProtocol.pathUpload {
-                    self.beginStreamingUpload(headReq, expectedBytes: expectedBodyLen, initialBody: initialBody, isComplete: isComplete, on: connection)
+                    self.beginStreamingUpload(headReq, expectedBytes: expectedBodyLen, chunked: isChunked, initialBody: initialBody, isComplete: isComplete, on: connection)
                     return
                 }
 
                 // Small JSON/text endpoints: read bounded body up to 256 KB.
-                if expectedBodyLen > 256 * 1024 {
+                if let expectedBodyLen, expectedBodyLen > 256 * 1024 {
                     self.sendReply(.text(413, "Payload Too Large", "Payload too large"), on: connection)
                     return
                 }
-                if initialBody.count >= expectedBodyLen || isComplete {
-                    let fullReq = HttpRequest(
-                        method: headReq.method,
-                        path: headReq.path,
-                        query: headReq.query,
-                        headers: headReq.headers,
-                        body: initialBody
-                    )
-                    self.dispatchSmallRequest(fullReq, on: connection)
+                if isChunked {
+                    if let decoded = ChunkedBodyDecoder.decodeComplete(initialBody) {
+                        let fullReq = HttpRequest(
+                            method: headReq.method,
+                            path: headReq.path,
+                            query: headReq.query,
+                            headers: headReq.headers,
+                            body: decoded
+                        )
+                        self.dispatchSmallRequest(fullReq, on: connection)
+                    } else {
+                        self.receiveSmallBody(headReq, expectedBytes: nil, chunked: true, accumulated: initialBody, on: connection)
+                    }
                 } else {
-                    self.receiveSmallBody(headReq, expectedBytes: expectedBodyLen, accumulated: initialBody, on: connection)
+                    let targetLen = expectedBodyLen ?? 0
+                    if initialBody.count >= targetLen || isComplete {
+                        let fullReq = HttpRequest(
+                            method: headReq.method,
+                            path: headReq.path,
+                            query: headReq.query,
+                            headers: headReq.headers,
+                            body: initialBody
+                        )
+                        self.dispatchSmallRequest(fullReq, on: connection)
+                    } else {
+                        self.receiveSmallBody(headReq, expectedBytes: targetLen, chunked: false, accumulated: initialBody, on: connection)
+                    }
                 }
                 return
             }
@@ -184,12 +204,25 @@ public final class LocalSendServer: @unchecked Sendable {
         }
     }
 
-    private func receiveSmallBody(_ head: HttpRequest, expectedBytes: Int, accumulated: Data, on connection: NWConnection) {
+    private func receiveSmallBody(_ head: HttpRequest, expectedBytes: Int?, chunked: Bool, accumulated: Data, on connection: NWConnection) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] chunk, _, isComplete, error in
             guard let self else { return }
             var body = accumulated
             if let chunk { body.append(chunk) }
-            if body.count >= expectedBytes || isComplete || error != nil {
+            if body.count > 256 * 1024 {
+                self.sendReply(.text(413, "Payload Too Large", "Payload too large"), on: connection)
+                return
+            }
+            if chunked {
+                if let decoded = ChunkedBodyDecoder.decodeComplete(body) {
+                    let fullReq = HttpRequest(method: head.method, path: head.path, query: head.query, headers: head.headers, body: decoded)
+                    self.dispatchSmallRequest(fullReq, on: connection)
+                } else if isComplete || error != nil {
+                    self.sendReply(.text(400, "Bad Request", "Incomplete chunked body"), on: connection)
+                } else {
+                    self.receiveSmallBody(head, expectedBytes: nil, chunked: true, accumulated: body, on: connection)
+                }
+            } else if body.count >= (expectedBytes ?? 0) || isComplete || error != nil {
                 let fullReq = HttpRequest(
                     method: head.method,
                     path: head.path,
@@ -199,12 +232,12 @@ public final class LocalSendServer: @unchecked Sendable {
                 )
                 self.dispatchSmallRequest(fullReq, on: connection)
             } else {
-                self.receiveSmallBody(head, expectedBytes: expectedBytes, accumulated: body, on: connection)
+                self.receiveSmallBody(head, expectedBytes: expectedBytes, chunked: false, accumulated: body, on: connection)
             }
         }
     }
 
-    private func beginStreamingUpload(_ req: HttpRequest, expectedBytes: Int, initialBody: Data, isComplete: Bool, on connection: NWConnection) {
+    private func beginStreamingUpload(_ req: HttpRequest, expectedBytes: Int?, chunked: Bool, initialBody: Data, isComplete: Bool, on connection: NWConnection) {
         guard let sid = req.query["sessionId"],
               let fileId = req.query["fileId"],
               let token = req.query["token"] else {
@@ -244,6 +277,7 @@ public final class LocalSendServer: @unchecked Sendable {
             fileName: finalURL.lastPathComponent,
             senderAlias: senderAlias,
             expectedBytes: expectedBytes,
+            chunked: chunked,
             partURL: partURL,
             finalURL: finalURL,
             handle: handle
@@ -251,19 +285,44 @@ public final class LocalSendServer: @unchecked Sendable {
 
         if !initialBody.isEmpty {
             do {
-                try state.handle.write(contentsOf: initialBody)
-                state.writtenBytes += initialBody.count
+                try writeUploadBytes(initialBody, state: state)
             } catch {
                 abortStreamingUpload(state, reply: .text(500, "Internal Server Error", "Write error"), on: connection)
                 return
             }
+            if state.chunkedDecoder?.isFailed == true {
+                abortStreamingUpload(state, reply: .text(400, "Bad Request", "Malformed chunked upload"), on: connection)
+                return
+            }
         }
 
-        if state.writtenBytes >= state.expectedBytes || isComplete {
+        if isUploadComplete(state, streamEnded: isComplete) {
             finishStreamingUpload(state, on: connection)
         } else {
             continueStreamingUpload(state, on: connection)
         }
+    }
+
+    private func writeUploadBytes(_ data: Data, state: UploadStreamState) throws {
+        if let decoder = state.chunkedDecoder {
+            try decoder.feed(data) { decoded in
+                try state.handle.write(contentsOf: decoded)
+                state.writtenBytes += decoded.count
+            }
+        } else {
+            try state.handle.write(contentsOf: data)
+            state.writtenBytes += data.count
+        }
+    }
+
+    private func isUploadComplete(_ state: UploadStreamState, streamEnded: Bool) -> Bool {
+        if let decoder = state.chunkedDecoder {
+            return decoder.isFinished
+        }
+        if let expected = state.expectedBytes {
+            return state.writtenBytes >= expected || streamEnded
+        }
+        return streamEnded
     }
 
     private func continueStreamingUpload(_ state: UploadStreamState, on connection: NWConnection) {
@@ -271,16 +330,19 @@ public final class LocalSendServer: @unchecked Sendable {
             guard let self else { return }
             if let chunk, !chunk.isEmpty {
                 do {
-                    try state.handle.write(contentsOf: chunk)
-                    state.writtenBytes += chunk.count
+                    try self.writeUploadBytes(chunk, state: state)
                 } catch {
                     self.abortStreamingUpload(state, reply: .text(500, "Internal Server Error", "Write error"), on: connection)
                     return
                 }
+                if state.chunkedDecoder?.isFailed == true {
+                    self.abortStreamingUpload(state, reply: .text(400, "Bad Request", "Malformed chunked upload"), on: connection)
+                    return
+                }
             }
-            if state.writtenBytes >= state.expectedBytes || isComplete {
+            if self.isUploadComplete(state, streamEnded: isComplete) {
                 self.finishStreamingUpload(state, on: connection)
-            } else if error != nil {
+            } else if isComplete || error != nil {
                 self.abortStreamingUpload(state, reply: .text(400, "Bad Request", "Upload interrupted"), on: connection)
             } else {
                 self.continueStreamingUpload(state, on: connection)

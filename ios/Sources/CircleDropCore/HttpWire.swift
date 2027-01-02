@@ -7,6 +7,16 @@ public struct HttpRequest: Sendable, Equatable {
     public let headers: [String: String]
     public let body: Data
 
+    private static let queryValueAllowed: CharacterSet = {
+        var set = CharacterSet.alphanumerics
+        set.insert(charactersIn: "-._~")
+        return set
+    }()
+
+    public static func encodeQueryComponent(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? value
+    }
+
     public init(method: String, path: String, query: [String: String] = [:], headers: [String: String] = [:], body: Data = Data()) {
         self.method = method
         self.path = path
@@ -55,9 +65,7 @@ public struct HttpRequest: Sendable, Equatable {
         var target = path
         if !query.isEmpty {
             let qs = query.sorted(by: { $0.key < $1.key }).map { k, v in
-                let ek = k.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? k
-                let ev = v.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? v
-                return "\(ek)=\(ev)"
+                "\(Self.encodeQueryComponent(k))=\(Self.encodeQueryComponent(v))"
             }.joined(separator: "&")
             target += "?\(qs)"
         }
@@ -118,30 +126,130 @@ public struct HttpResponse: Sendable, Equatable, Error {
         guard parts.count >= 2, let code = Int(parts[1]) else { return nil }
         let reason = parts.count >= 3 ? String(parts[2]) : ""
         var contentType = "application/octet-stream"
+        var isChunked = false
         for line in lines.dropFirst() {
             if let idx = line.firstIndex(of: ":") {
                 let k = line[..<idx].trimmingCharacters(in: .whitespaces).lowercased()
+                let v = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
                 if k == "content-type" {
-                    contentType = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+                    contentType = v
+                } else if k == "transfer-encoding" && v.lowercased().contains("chunked") {
+                    isChunked = true
                 }
             }
         }
-        return HttpResponse(status: code, reason: reason, contentType: contentType, body: Data(raw[range.upperBound...]))
+        let rawBody = Data(raw[range.upperBound...])
+        let body = isChunked ? (ChunkedBodyDecoder.decodeComplete(rawBody) ?? rawBody) : rawBody
+        return HttpResponse(status: code, reason: reason, contentType: contentType, body: body)
     }
 
-    /// Returns true once HTTP headers and all declared Content-Length bytes have arrived.
+    /// Returns true once HTTP headers and all declared Content-Length bytes (or chunked terminator) have arrived.
     public static func isCompleteMessage(_ raw: Data) -> Bool {
         let separator = Data("\r\n\r\n".utf8)
         guard let range = raw.range(of: separator) else { return false }
         guard let headerBlock = String(data: raw[..<range.lowerBound], encoding: .utf8) else { return false }
+        var isChunked = false
         for line in headerBlock.components(separatedBy: "\r\n").dropFirst() {
-            if line.lowercased().hasPrefix("content-length:") {
+            let lower = line.lowercased()
+            if lower.hasPrefix("content-length:") {
                 let val = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
                 if let expected = Int(val) {
                     return (raw.count - range.upperBound) >= expected
                 }
+            } else if lower.hasPrefix("transfer-encoding:") && lower.contains("chunked") {
+                isChunked = true
             }
         }
+        if isChunked {
+            return ChunkedBodyDecoder.decodeComplete(Data(raw[range.upperBound...])) != nil
+        }
         return false
+    }
+}
+
+/// Incremental HTTP/1.1 `Transfer-Encoding: chunked` decoder for streaming uploads and small bodies.
+public final class ChunkedBodyDecoder: @unchecked Sendable {
+    private enum State {
+        case readingSize
+        case readingData(remaining: Int)
+        case readingCRLF
+        case finished
+        case failed
+    }
+
+    private var buffer = Data()
+    private var state: State = .readingSize
+
+    public var isFinished: Bool {
+        if case .finished = state { return true }
+        return false
+    }
+
+    public var isFailed: Bool {
+        if case .failed = state { return true }
+        return false
+    }
+
+    public init() {}
+
+    /// Feeds incoming bytes and invokes `onPayload` for each decoded payload slice.
+    public func feed(_ chunk: Data, onPayload: (Data) throws -> Void) throws {
+        if !chunk.isEmpty {
+            buffer.append(chunk)
+        }
+        let crlf = Data("\r\n".utf8)
+
+        while true {
+            switch state {
+            case .readingSize:
+                guard let lineEnd = buffer.range(of: crlf) else { return }
+                let sizeLine = String(data: buffer[..<lineEnd.lowerBound], encoding: .utf8)?
+                    .split(separator: ";").first?
+                    .trimmingCharacters(in: .whitespaces) ?? ""
+                buffer.removeSubrange(..<lineEnd.upperBound)
+                guard !sizeLine.isEmpty, let chunkLen = Int(sizeLine, radix: 16), chunkLen >= 0 else {
+                    state = .failed
+                    return
+                }
+                if chunkLen == 0 {
+                    state = .finished
+                    return
+                }
+                state = .readingData(remaining: chunkLen)
+
+            case .readingData(let remaining):
+                if buffer.isEmpty { return }
+                let take = min(remaining, buffer.count)
+                let slice = Data(buffer.prefix(take))
+                buffer.removeFirst(take)
+                try onPayload(slice)
+                let nextRem = remaining - take
+                if nextRem == 0 {
+                    state = .readingCRLF
+                } else {
+                    state = .readingData(remaining: nextRem)
+                }
+
+            case .readingCRLF:
+                guard buffer.count >= 2 else { return }
+                if buffer[buffer.startIndex] == 0x0D && buffer[buffer.index(after: buffer.startIndex)] == 0x0A {
+                    buffer.removeFirst(2)
+                    state = .readingSize
+                } else {
+                    state = .failed
+                    return
+                }
+
+            case .finished, .failed:
+                return
+            }
+        }
+    }
+
+    public static func decodeComplete(_ raw: Data) -> Data? {
+        let dec = ChunkedBodyDecoder()
+        var out = Data()
+        try? dec.feed(raw) { out.append($0) }
+        return dec.isFinished ? out : nil
     }
 }

@@ -51,6 +51,24 @@ final class CircleDropCoreTests: XCTestCase {
         let parsedResp = HttpResponse.parse(resp.serialize())
         XCTAssertEqual(parsedResp?.status, 200)
         XCTAssertEqual(parsedResp?.body, Data("Uploaded".utf8))
+
+        // Strict query encoding escapes &, =, +
+        XCTAssertEqual(HttpRequest.encodeQueryComponent("a&b=c+d"), "a%26b%3Dc%2Bd")
+    }
+
+    func testChunkedBodyDecoder() throws {
+        let wire = Data("5\r\nHello\r\n7\r\n, world\r\n0\r\n\r\n".utf8)
+        XCTAssertEqual(ChunkedBodyDecoder.decodeComplete(wire), Data("Hello, world".utf8))
+
+        // Incremental byte-by-byte delivery
+        let dec = ChunkedBodyDecoder()
+        var out = Data()
+        for b in wire {
+            try dec.feed(Data([b])) { out.append($0) }
+        }
+        XCTAssertTrue(dec.isFinished)
+        XCTAssertFalse(dec.isFailed)
+        XCTAssertEqual(out, Data("Hello, world".utf8))
     }
 
     func testClipboardSecurityPolicy() {
