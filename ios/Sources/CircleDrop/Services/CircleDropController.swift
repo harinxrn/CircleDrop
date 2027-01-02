@@ -51,6 +51,17 @@ public final class CircleDropController {
 
     // Transfer flow state
     public var activeTransfer: ActiveTransferState?
+    private var isReceivingActive: Bool = false
+
+    private func updateIdleTimer() {
+        let isSending: Bool = {
+            if case .sending = activeTransfer?.phase { return true }
+            return false
+        }()
+        #if canImport(UIKit)
+        UIApplication.shared.isIdleTimerDisabled = isSending || isReceivingActive
+        #endif
+    }
 
     // Core services
     private let store = AppStore()
@@ -134,6 +145,12 @@ public final class CircleDropController {
                 },
                 onPeerRegistered: { [weak self] peer in
                     Task { @MainActor in self?.upsertDiscoveredPeer(peer) }
+                },
+                onReceiveActivityChanged: { [weak self] active in
+                    Task { @MainActor in
+                        self?.isReceivingActive = active
+                        self?.updateIdleTimer()
+                    }
                 }
             )
             try srv.start()
@@ -162,6 +179,7 @@ public final class CircleDropController {
             try? server.start()
         }
         discovery?.announce()
+        startOnlinePollingLoop()
         guard let client else { return }
         let devices = pairedDevices
         let alias = deviceName
@@ -176,6 +194,11 @@ public final class CircleDropController {
                 }
             }
         }
+    }
+
+    public func handleEnteredBackground() {
+        onlineLoopTask?.cancel()
+        onlineLoopTask = nil
     }
 
     public func startScan() {
@@ -409,10 +432,16 @@ public final class CircleDropController {
         guard let target = selectedDevice, !urls.isEmpty, let client else { return }
         var items: [FileTransferItem] = []
         var totalBytes: UInt64 = 0
+        var skippedFolders = 0
         for (idx, url) in urls.enumerated() {
             let accessed = url.startAccessingSecurityScopedResource()
-            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(UInt64.init) ?? 0
+            let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
             if accessed { url.stopAccessingSecurityScopedResource() }
+            if vals?.isDirectory == true {
+                skippedFolders += 1
+                continue
+            }
+            let size = vals?.fileSize.map(UInt64.init) ?? 0
             totalBytes += size
             items.append(FileTransferItem(
                 id: "f\(idx + 1)",
@@ -421,6 +450,13 @@ public final class CircleDropController {
                 fileURL: url,
                 state: .waiting
             ))
+        }
+        guard !items.isEmpty else {
+            showNotice(skippedFolders > 0 ? "Folders cannot be sent directly. Select files instead." : "No readable files selected.")
+            return
+        }
+        if skippedFolders > 0 {
+            showNotice("Skipped \(skippedFolders) \(skippedFolders == 1 ? "folder" : "folders").")
         }
 
         activeTransfer = ActiveTransferState(
@@ -434,6 +470,7 @@ public final class CircleDropController {
             bytesPerSec: 0
         )
         route = .transfer
+        updateIdleTimer()
 
         let startTime = Date()
         transferTask?.cancel()
@@ -494,6 +531,7 @@ public final class CircleDropController {
                         tx.phase = .failed("\(failedCount) \(failedCount == 1 ? "file" : "files") failed. Tap Retry to resend.")
                     }
                     self.activeTransfer = tx
+                    self.updateIdleTimer()
                     self.syncFromStore()
                     if failedCount == 0 {
                         self.cleanupStagedTempFiles(urls)
@@ -502,12 +540,14 @@ public final class CircleDropController {
             } catch TransferClientError.cancelled {
                 self.cleanupStagedTempFiles(urls)
                 self.activeTransfer = nil
+                self.updateIdleTimer()
                 self.route = .tabs
             } catch {
                 if var tx = self.activeTransfer {
                     tx.phase = .failed(error.localizedDescription)
                     self.activeTransfer = tx
                 }
+                self.updateIdleTimer()
             }
         }
     }
@@ -544,6 +584,7 @@ public final class CircleDropController {
             cleanupStagedTempFiles(tx.items.compactMap(\.fileURL))
         }
         activeTransfer = nil
+        updateIdleTimer()
         route = .tabs
     }
 
@@ -553,6 +594,7 @@ public final class CircleDropController {
             cleanupStagedTempFiles(tx.items.compactMap(\.fileURL))
         }
         activeTransfer = nil
+        updateIdleTimer()
         route = .tabs
     }
 

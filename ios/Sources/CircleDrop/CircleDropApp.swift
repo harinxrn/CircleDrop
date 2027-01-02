@@ -19,6 +19,8 @@ public struct CircleDropApp: App {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 controller.handleBecameActive()
+            } else if newPhase == .background {
+                controller.handleEnteredBackground()
             }
         }
     }

@@ -354,71 +354,104 @@ public final class TransferClient: @unchecked Sendable {
         let connection = NWConnection(host: NWEndpoint.Host(ip), port: nwPort, using: params)
         let serialized = request.serialize(host: "\(ip):\(port)")
 
-        return try await withCheckedThrowingContinuation { continuation in
-            final class Once: @unchecked Sendable {
-                private let lock = NSLock()
-                private var done = false
-                func run(_ block: () -> Void) {
-                    lock.lock()
-                    defer { lock.unlock() }
-                    guard !done else { return }
-                    done = true
-                    block()
-                }
+        final class CancelBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var cancelled = false
+            private var onCancel: (@Sendable () -> Void)?
+            func setHandler(_ block: @escaping @Sendable () -> Void) {
+                lock.lock()
+                let already = cancelled
+                onCancel = block
+                lock.unlock()
+                if already { block() }
             }
-            let once = Once()
-
-            queue.asyncAfter(deadline: .now() + timeout) {
-                once.run {
-                    connection.cancel()
-                    continuation.resume(throwing: TransferClientError.unreachable)
-                }
+            func cancel() {
+                lock.lock()
+                cancelled = true
+                let cb = onCancel
+                onCancel = nil
+                lock.unlock()
+                cb?()
             }
+        }
+        let cancelBox = CancelBox()
 
-            @Sendable func readAll(accumulated: Data) {
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
-                    var next = accumulated
-                    if let data { next.append(data) }
-                    if HttpResponse.isCompleteMessage(next) || isComplete || error != nil {
-                        once.run {
-                            connection.cancel()
-                            if capture.mismatch {
-                                continuation.resume(throwing: TransferClientError.fingerprintMismatch)
-                            } else if let parsed = HttpResponse.parse(next) {
-                                continuation.resume(returning: (parsed, capture.fingerprint))
-                            } else {
-                                continuation.resume(throwing: TransferClientError.unreachable)
-                            }
-                        }
-                    } else {
-                        readAll(accumulated: next)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                final class Once: @unchecked Sendable {
+                    private let lock = NSLock()
+                    private var done = false
+                    func run(_ block: () -> Void) {
+                        lock.lock()
+                        defer { lock.unlock() }
+                        guard !done else { return }
+                        done = true
+                        block()
                     }
                 }
-            }
+                let once = Once()
 
-            connection.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    connection.send(content: serialized, completion: .contentProcessed { err in
-                        if err != nil {
-                            once.run {
-                                connection.cancel()
-                                continuation.resume(throwing: TransferClientError.unreachable)
-                            }
-                        } else {
-                            readAll(accumulated: Data())
-                        }
-                    })
-                case .failed:
+                cancelBox.setHandler {
                     once.run {
                         connection.cancel()
-                        continuation.resume(throwing: capture.mismatch ? TransferClientError.fingerprintMismatch : TransferClientError.unreachable)
+                        continuation.resume(throwing: TransferClientError.cancelled)
                     }
-                default:
-                    break
                 }
+
+                queue.asyncAfter(deadline: .now() + timeout) {
+                    once.run {
+                        connection.cancel()
+                        continuation.resume(throwing: TransferClientError.unreachable)
+                    }
+                }
+
+                @Sendable func readAll(accumulated: Data) {
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
+                        var next = accumulated
+                        if let data { next.append(data) }
+                        if HttpResponse.isCompleteMessage(next) || isComplete || error != nil {
+                            once.run {
+                                connection.cancel()
+                                if capture.mismatch {
+                                    continuation.resume(throwing: TransferClientError.fingerprintMismatch)
+                                } else if let parsed = HttpResponse.parse(next) {
+                                    continuation.resume(returning: (parsed, capture.fingerprint))
+                                } else {
+                                    continuation.resume(throwing: TransferClientError.unreachable)
+                                }
+                            }
+                        } else {
+                            readAll(accumulated: next)
+                        }
+                    }
+                }
+
+                connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        connection.send(content: serialized, completion: .contentProcessed { err in
+                            if err != nil {
+                                once.run {
+                                    connection.cancel()
+                                    continuation.resume(throwing: TransferClientError.unreachable)
+                                }
+                            } else {
+                                readAll(accumulated: Data())
+                            }
+                        })
+                    case .failed:
+                        once.run {
+                            connection.cancel()
+                            continuation.resume(throwing: capture.mismatch ? TransferClientError.fingerprintMismatch : TransferClientError.unreachable)
+                        }
+                    default:
+                        break
+                    }
+                }
+                connection.start(queue: queue)
             }
-            connection.start(queue: queue)
+        } onCancel: {
+            cancelBox.cancel()
         }
     }
 
