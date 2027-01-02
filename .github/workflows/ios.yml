@@ -110,13 +110,13 @@ jobs:
                 - path: Assets.xcassets
               dependencies:
                 - target: CircleDropCore
-              info:
-                path: ../Info.plist
               entitlements:
                 path: ../CircleDrop.entitlements
               settings:
                 base:
                   SWIFT_VERSION: "6.0"
+                  INFOPLIST_FILE: ../Info.plist
+                  GENERATE_INFOPLIST_FILE: NO
                   PRODUCT_BUNDLE_IDENTIFIER: com.circledrop.ios
                   PRODUCT_NAME: CircleDrop
                   MARKETING_VERSION: "1.0.0"
@@ -142,6 +142,8 @@ jobs:
 
           APP_PATH=".ci-build/DerivedData/Build/Products/Release-iphoneos/CircleDrop.app"
           test -d "$APP_PATH"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "UILaunchScreen"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "NSLocalNetworkUsageDescription"
           mkdir -p .ci-build/ipa/Payload
           cp -R "$APP_PATH" .ci-build/ipa/Payload/
           (cd .ci-build/ipa && zip -qr ../../CircleDrop-iOS-1.0.0.ipa Payload)
