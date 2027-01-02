@@ -1,5 +1,8 @@
 import CircleDropCore
 import SwiftUI
+#if canImport(PhotosUI)
+import PhotosUI
+#endif
 
 @main
 public struct CircleDropApp: App {
@@ -17,7 +20,12 @@ public struct CircleDropApp: App {
 
 public struct RootContainerView: View {
     @Bindable public var controller: CircleDropController
+    @State private var showingSendSource = false
     @State private var showingFilePicker = false
+    @State private var showingPhotoPicker = false
+    #if canImport(PhotosUI)
+    @State private var pickedPhotos: [PhotosPickerItem] = []
+    #endif
 
     public init(controller: CircleDropController) {
         self.controller = controller
@@ -56,10 +64,28 @@ public struct RootContainerView: View {
             }
 
             if controller.route == .transfer {
-                TransferFocusView(controller: controller, onSendMore: { showingFilePicker = true })
+                TransferFocusView(controller: controller, onSendMore: { showingSendSource = true })
                     .background(CDColor.canvas.ignoresSafeArea())
                     .transition(.move(edge: .bottom))
                     .zIndex(4)
+            }
+
+            if showingSendSource, let target = controller.selectedDevice {
+                SendSourceSheet(
+                    targetAlias: target.alias,
+                    onPickPhotos: {
+                        showingSendSource = false
+                        showingPhotoPicker = true
+                    },
+                    onPickFiles: {
+                        showingSendSource = false
+                        showingFilePicker = true
+                    },
+                    onDismiss: {
+                        showingSendSource = false
+                    }
+                )
+                .zIndex(9)
             }
 
             if let device = controller.detailDevice {
@@ -121,6 +147,7 @@ public struct RootContainerView: View {
             }
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.88), value: controller.route)
+        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: showingSendSource)
         .animation(.spring(response: 0.32, dampingFraction: 0.86), value: controller.detailDevice?.id)
         .animation(.spring(response: 0.3, dampingFraction: 0.82), value: controller.incomingPairRequest?.id)
         .animation(.spring(response: 0.28, dampingFraction: 0.82), value: controller.noticeBanner)
@@ -133,11 +160,38 @@ public struct RootContainerView: View {
                 controller.sendFiles(urls)
             }
         }
+        #if canImport(PhotosUI)
+        .photosPicker(
+            isPresented: $showingPhotoPicker,
+            selection: $pickedPhotos,
+            maxSelectionCount: 50,
+            matching: .any(of: [.images, .videos]),
+            preferredItemEncoding: .current
+        )
+        .onChange(of: pickedPhotos) { _, items in
+            guard !items.isEmpty else { return }
+            let selected = items
+            pickedPhotos = []
+            Task {
+                var urls: [URL] = []
+                for item in selected {
+                    if let staged = try? await item.loadTransferable(type: StagedMediaFile.self) {
+                        urls.append(staged.url)
+                    }
+                }
+                if !urls.isEmpty {
+                    controller.sendFiles(urls)
+                } else {
+                    controller.showNotice("Could not load selected media.")
+                }
+            }
+        }
+        #endif
     }
 
     private var tabsScaffold: some View {
         ZStack {
-            HomeView(controller: controller, onPickFiles: { showingFilePicker = true })
+            HomeView(controller: controller, onPickFiles: { showingSendSource = true })
                 .opacity(controller.activeTab == .home ? 1 : 0)
                 .offset(y: controller.activeTab == .home ? 0 : 6)
                 .allowsHitTesting(controller.activeTab == .home)
