@@ -1,5 +1,8 @@
 import CircleDropCore
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Matches OpenPencil M3 (Discover devices) & M3b (Pair by IP).
 public struct PairDiscoveryView: View {
@@ -150,6 +153,17 @@ public struct PairDiscoveryView: View {
                 .padding(.bottom, 32)
             }
             .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        #if canImport(UIKit)
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        #endif
+                    }
+                }
+            }
         }
     }
 }

@@ -1,9 +1,13 @@
 import CircleDropCore
 import SwiftUI
+#if canImport(QuickLook)
+import QuickLook
+#endif
 
-/// Matches OpenPencil M7 (History).
+/// Matches OpenPencil M7 (History). Tapping received files opens native QuickLook preview.
 public struct HistoryView: View {
     @Bindable public var controller: CircleDropController
+    @State private var previewURL: URL?
 
     public init(controller: CircleDropController) {
         self.controller = controller
@@ -54,33 +58,46 @@ public struct HistoryView: View {
             .padding(.bottom, 20)
         }
         .scrollIndicators(.hidden)
+        #if canImport(QuickLook)
+        .quickLookPreview($previewURL)
+        #endif
     }
 
     private func historyRow(_ entry: HistoryEntry) -> some View {
-        HStack(spacing: 14) {
-            IconBadge(systemName: entry.direction == .sent ? "arrow.up.right" : "arrow.down.left")
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(FileSanitizer.middleEllipsize(entry.fileName, maxChars: 26))
-                    .font(CDType.deviceName)
-                    .foregroundStyle(CDColor.textPrimary)
-                    .lineLimit(1)
-                let verb = entry.direction == .sent ? "To" : "From"
-                Text("\(verb) \(entry.peerAlias) · \(FileSanitizer.formatBytes(entry.byteCount))")
-                    .font(CDType.secondary)
-                    .foregroundStyle(CDColor.textSecondary)
-                    .lineLimit(1)
+        Button {
+            if let url = controller.historyFileURL(for: entry) {
+                previewURL = url
+            } else if entry.direction == .received {
+                controller.showNotice("File is no longer available on device.")
             }
+        } label: {
+            HStack(spacing: 14) {
+                IconBadge(systemName: entry.direction == .sent ? "arrow.up.right" : "arrow.down.left")
 
-            Spacer(minLength: 8)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(FileSanitizer.middleEllipsize(entry.fileName, maxChars: 26))
+                        .font(CDType.deviceName)
+                        .foregroundStyle(CDColor.textPrimary)
+                        .lineLimit(1)
+                    let verb = entry.direction == .sent ? "To" : "From"
+                    Text("\(verb) \(entry.peerAlias) · \(FileSanitizer.formatBytes(entry.byteCount))")
+                        .font(CDType.secondary)
+                        .foregroundStyle(CDColor.textSecondary)
+                        .lineLimit(1)
+                }
 
-            Text(Self.timeFormatter.string(from: entry.timestamp))
-                .font(CDType.caption)
-                .foregroundStyle(CDColor.textTertiary)
+                Spacer(minLength: 8)
+
+                Text(Self.timeFormatter.string(from: entry.timestamp))
+                    .font(CDType.caption)
+                    .foregroundStyle(CDColor.textTertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(minHeight: 74)
+        .buttonStyle(CDPressStyle(pressedScale: 0.99))
     }
 
     private struct DaySection {

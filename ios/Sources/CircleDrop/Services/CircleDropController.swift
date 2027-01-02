@@ -157,6 +157,27 @@ public final class CircleDropController {
 
     // MARK: - Discovery & Online Polling
 
+    public func handleBecameActive() {
+        if let server, !server.isRunning {
+            try? server.start()
+        }
+        discovery?.announce()
+        guard let client else { return }
+        let devices = pairedDevices
+        let alias = deviceName
+        Task {
+            for dev in devices {
+                let online = await client.probeOnline(ip: dev.lastIP, port: dev.port, expectedFingerprint: dev.fingerprint)
+                if online {
+                    onlineDeviceIds.insert(dev.id)
+                    await client.registerWithPeer(ip: dev.lastIP, port: dev.port, expectedFingerprint: dev.fingerprint, alias: alias)
+                } else {
+                    onlineDeviceIds.remove(dev.id)
+                }
+            }
+        }
+    }
+
     public func startScan() {
         isScanning = true
         pairError = nil
@@ -445,10 +466,12 @@ public final class CircleDropController {
                     }
                 )
                 if var tx = self.activeTransfer {
-                    tx.phase = .completed
-                    tx.bytesSent = tx.bytesTotal
-                    self.activeTransfer = tx
-                    for item in tx.items where item.state == .done {
+                    let failedCount = tx.items.filter {
+                        if case .failed = $0.state { return true }
+                        return false
+                    }.count
+                    let succeededItems = tx.items.filter { $0.state == .done }
+                    for item in succeededItems {
                         self.store.appendHistory(HistoryEntry(
                             direction: .sent,
                             fileName: item.fileName,
@@ -456,9 +479,22 @@ public final class CircleDropController {
                             byteCount: item.size
                         ))
                     }
+                    if failedCount == 0 {
+                        tx.phase = .completed
+                        tx.bytesSent = tx.bytesTotal
+                    } else if succeededItems.isEmpty {
+                        tx.phase = .failed("Could not send files to \(target.alias).")
+                    } else {
+                        tx.phase = .failed("\(failedCount) \(failedCount == 1 ? "file" : "files") failed. Tap Retry to resend.")
+                    }
+                    self.activeTransfer = tx
                     self.syncFromStore()
+                    if failedCount == 0 {
+                        self.cleanupStagedTempFiles(urls)
+                    }
                 }
             } catch TransferClientError.cancelled {
+                self.cleanupStagedTempFiles(urls)
                 self.activeTransfer = nil
                 self.route = .tabs
             } catch {
@@ -466,6 +502,18 @@ public final class CircleDropController {
                     tx.phase = .failed(error.localizedDescription)
                     self.activeTransfer = tx
                 }
+            }
+        }
+    }
+
+    private func cleanupStagedTempFiles(_ urls: [URL]) {
+        let stagingDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CircleDropSend", isDirectory: true)
+            .standardizedFileURL
+        for url in urls {
+            let std = url.standardizedFileURL
+            if std.path.hasPrefix(stagingDir.path) {
+                try? FileManager.default.removeItem(at: std)
             }
         }
     }

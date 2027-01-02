@@ -7,6 +7,7 @@ import PhotosUI
 @main
 public struct CircleDropApp: App {
     @State private var controller = CircleDropController()
+    @Environment(\.scenePhase) private var scenePhase
 
     public init() {}
 
@@ -14,6 +15,11 @@ public struct CircleDropApp: App {
         WindowGroup {
             RootContainerView(controller: controller)
                 .preferredColorScheme(.dark)
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                controller.handleBecameActive()
+            }
         }
     }
 }
